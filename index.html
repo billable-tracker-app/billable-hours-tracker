@@ -312,7 +312,7 @@ svg text{font-family:var(--sans);font-variant-numeric:tabular-nums}
       <input type="password" id="password-input" placeholder="Password" required autocomplete="current-password" minlength="6"
         class="field"/>
       <button type="submit" class="btn btn-block" id="email-btn">Sign in</button>
-      <div style="font-size:12px;color:var(--t5);margin-top:2px">No account? <a href="#" id="toggle-signup" onclick="toggleSignUp(event)" style="color:var(--accent-soft-fg);font-weight:600;text-decoration:none">Create one</a></div>
+      <div style="font-size:12px;color:var(--t5);margin-top:2px">No account? <a href="#" id="toggle-signup" onclick="toggleSignUp(event)" style="color:var(--accent-soft-fg);font-weight:600;text-decoration:none">Create one</a><span id="forgot-wrap"> · <a href="#" onclick="handleForgotPassword(event)" style="color:var(--accent-soft-fg);font-weight:600;text-decoration:none">Forgot password?</a></span></div>
     </form>
 
     <!-- Divider -->
@@ -573,7 +573,7 @@ svg text{font-family:var(--sans);font-variant-numeric:tabular-nums}
 import { initializeApp }            from 'https://www.gstatic.com/firebasejs/10.7.1/firebase-app.js';
 import { getAuth, GoogleAuthProvider, signInWithPopup, signInWithRedirect,
          getRedirectResult, signOut, onAuthStateChanged,
-         signInWithEmailAndPassword, createUserWithEmailAndPassword }
+         signInWithEmailAndPassword, createUserWithEmailAndPassword, sendPasswordResetEmail }
                                     from 'https://www.gstatic.com/firebasejs/10.7.1/firebase-auth.js';
 import { initializeFirestore, persistentLocalCache, persistentMultipleTabManager,
          doc, getDoc, setDoc, onSnapshot, serverTimestamp }
@@ -636,10 +636,12 @@ const googleBtnInner = `<svg class="google-logo" viewBox="0 0 48 48">
   <path fill="#34A853" d="M24 48c6.48 0 11.93-2.13 15.89-5.81l-7.73-6c-2.15 1.45-4.92 2.3-8.16 2.3-6.26 0-11.57-4.22-13.47-9.91l-7.98 6.19C6.51 42.62 14.62 48 24 48z"/>
 </svg>Sign in with Google`;
 
-function setSignInError(msg) {
+function setSignInError(msg, ok = false) {
   const el = document.getElementById('signin-error');
   if (!el) return;
   el.textContent = msg;
+  el.style.background = ok ? 'var(--bdg-green-bg)' : 'var(--bdg-red-bg)';
+  el.style.color = ok ? 'var(--bdg-green-fg)' : 'var(--bdg-red-fg)';
   el.style.display = msg ? 'block' : 'none';
 }
 function setBtnState(loading) {
@@ -686,7 +688,29 @@ window.toggleSignUp = (e) => {
   _isSignUp = !_isSignUp;
   document.getElementById('email-btn').textContent = _isSignUp ? 'Create account' : 'Sign in';
   document.getElementById('toggle-signup').textContent = _isSignUp ? 'Sign in instead' : 'Create one';
+  document.getElementById('forgot-wrap').style.display = _isSignUp ? 'none' : '';
   setSignInError('');
+};
+
+// ── Password reset ───────────────────────────────────────────────────────
+window.handleForgotPassword = async (e) => {
+  e.preventDefault();
+  const emailEl = document.getElementById('email-input');
+  const email = emailEl.value.trim();
+  if (!email) { setSignInError('Enter your email above, then tap "Forgot password?" again.'); emailEl.focus(); return; }
+  try {
+    await sendPasswordResetEmail(auth, email);
+    // Firebase doesn't reveal whether an account exists, so the message covers both cases
+    setSignInError(`If there's an account for ${email}, a reset link is on its way. Check your spam folder too. (This only works if you signed up with a real email.)`, true);
+  } catch (err) {
+    const msgs = {
+      'auth/invalid-email': 'Please enter a valid email address.',
+      'auth/user-not-found': `No account found for ${email}.`,
+      'auth/too-many-requests': 'Too many attempts. Please wait a few minutes and try again.',
+      'auth/network-request-failed': "You're offline. Connect to the internet and try again.",
+    };
+    setSignInError(msgs[err.code] || err.message || 'Could not send a reset email.');
+  }
 };
 
 window.handleEmailSignIn = async (e) => {
