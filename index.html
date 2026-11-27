@@ -97,6 +97,8 @@ body{
 }
 .google-btn:hover,.google-btn:active{background:var(--surface-hover)}
 .google-logo{width:18px;height:18px;flex-shrink:0}
+.shake{animation:shake .35s}
+@keyframes shake{0%,100%{transform:translateX(0)}25%{transform:translateX(-6px)}75%{transform:translateX(6px)}}
 .signin-note{font-size:11px;color:var(--t5);margin-top:20px;line-height:1.5}
 .divider{display:flex;align-items:center;gap:12px;margin:18px 0;font-size:12px;color:var(--t5)}
 .divider::before,.divider::after{content:'';flex:1;height:1px;background:var(--border-sub)}
@@ -315,11 +317,12 @@ svg text{font-family:var(--sans);font-variant-numeric:tabular-nums}
     <div class="signin-title">Billable Hours Tracker</div>
     <div class="signin-sub">Create an account to keep your data saved and synced across devices. <strong>No email verification required — just use credentials you'll remember (you can use a fake email).</strong></div>
     <!-- Email / Password -->
-    <form id="email-form" onsubmit="return handleEmailSignIn(event)" autocomplete="on" style="display:flex;flex-direction:column;gap:10px;margin-bottom:0">
+    <form id="email-form" onsubmit="event.preventDefault(); if(window.handleEmailSignIn) handleEmailSignIn(event); return false;" autocomplete="on" style="display:flex;flex-direction:column;gap:10px;margin-bottom:0">
       <input type="email" id="email-input" placeholder="Email" required autocomplete="email"
         class="field"/>
       <input type="password" id="password-input" placeholder="Password" required autocomplete="current-password" minlength="6"
         class="field"/>
+      <div id="signin-error" role="alert" style="display:none;padding:10px 14px;border-radius:8px;background:var(--bdg-red-bg);color:var(--bdg-red-fg);font-size:13px;line-height:1.5;text-align:left"></div>
       <button type="submit" class="btn btn-block" id="email-btn">Sign in</button>
       <div style="font-size:12px;color:var(--t5);margin-top:2px">No account? <a href="#" id="toggle-signup" onclick="toggleSignUp(event)" style="color:var(--accent-soft-fg);font-weight:600;text-decoration:none">Create one</a><span id="forgot-wrap"> · <a href="#" onclick="handleForgotPassword(event)" style="color:var(--accent-soft-fg);font-weight:600;text-decoration:none">Forgot password?</a></span></div>
     </form>
@@ -337,7 +340,7 @@ svg text{font-family:var(--sans);font-variant-numeric:tabular-nums}
       </svg>
       Sign in with Google
     </button>
-    <div id="signin-error" style="display:none;margin-top:14px;padding:10px 14px;border-radius:8px;background:var(--bdg-red-bg);color:var(--bdg-red-fg);font-size:13px;line-height:1.5;text-align:left"></div>
+
   </div>
 </div>
 
@@ -744,14 +747,23 @@ window.handleEmailSignIn = async (e) => {
     btn.textContent = orig;
     const msgs = {
       'auth/user-not-found': 'No account with that email. Tap "Create one" to sign up.',
-      'auth/invalid-credential': 'Incorrect email or password.',
+      'auth/invalid-credential': 'Incorrect email or password. Try again, or use "Forgot password?" below.',
+      'auth/invalid-login-credentials': 'Incorrect email or password. Try again, or use "Forgot password?" below.',
+      'auth/missing-password': 'Please enter your password.',
+      'auth/network-request-failed': "You're offline. Connect to the internet and try again.",
       'auth/wrong-password': 'Incorrect password.',
       'auth/email-already-in-use': 'An account with that email already exists. Try signing in.',
       'auth/weak-password': 'Password must be at least 6 characters.',
       'auth/invalid-email': 'Please enter a valid email address.',
       'auth/too-many-requests': 'Too many attempts. Please wait a moment and try again.',
     };
-    setSignInError(msgs[e.code] || e.message || 'Sign-in failed.');
+    setSignInError(msgs[e.code] || 'Sign-in failed. Please try again.');
+    const badPass = ['auth/invalid-credential','auth/invalid-login-credentials','auth/wrong-password'].includes(e.code);
+    const pw = document.getElementById('password-input');
+    if (badPass) { pw.value = ''; pw.focus(); }
+    const card = document.querySelector('.signin-card');
+    card.classList.remove('shake'); void card.offsetWidth; card.classList.add('shake');
+    document.getElementById('signin-error').scrollIntoView({ block: 'nearest', behavior: 'smooth' });
   }
   return false;
 };
