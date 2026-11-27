@@ -432,15 +432,22 @@ svg text{font-family:var(--sans);font-variant-numeric:tabular-nums}
           <option value="10">November</option><option value="11">December</option>
         </select>
       </div>
-      <div class="settings-field">
-        <div>
-          <div class="settings-field-label">Workdays per Year <span style="color:var(--t5);font-weight:400">(optional)</span></div>
-          <div class="settings-field-hint">Leave blank to use the calendar (weekdays minus checked holidays). Set it only if your firm uses a fixed number. Your time off is still subtracted.</div>
+      <div class="settings-field" style="flex-wrap:wrap">
+        <div style="flex:1;min-width:220px">
+          <div class="settings-field-label">Workdays this Year</div>
+          <div class="settings-field-hint" id="workdays-hint"></div>
+          <label class="holiday-item" style="padding:8px 0 0">
+            <input type="checkbox" id="workdays-manual" onchange="toggleManualWorkdays(this.checked)"/>
+            <span>Use a fixed number instead <span style="color:var(--t5)">(only if your firm specifies one)</span></span>
+          </label>
         </div>
-        <div style="display:flex;align-items:center;gap:6px">
-          <input type="number" id="workdays-input" value="" placeholder="auto" min="100" max="366" step="1"
-            style="width:72px" inputmode="numeric"/>
-          <button class="btn btn-sm" onclick="saveWorkdays()">Set</button>
+        <div style="text-align:right">
+          <div id="workdays-auto" class="num" style="font-size:22px;font-weight:650;color:var(--t1);letter-spacing:-.02em"></div>
+          <div id="workdays-manual-row" style="display:none;align-items:center;gap:6px">
+            <input type="number" id="workdays-input" value="" min="100" max="366" step="1"
+              style="width:72px" inputmode="numeric" onkeydown="if(event.key==='Enter')saveWorkdays()"/>
+            <button class="btn btn-sm" onclick="saveWorkdays()">Set</button>
+          </div>
         </div>
       </div>
     </div>
@@ -971,10 +978,37 @@ window.saveTarget = async function(){
   const val=parseInt(document.getElementById('target-input').value)||1800;
   TARGET=val; await window.storage.set('billable_target',String(val)); showToast(); render();
 };
+// Workdays: calculated from the calendar by default; a fixed number is opt-in
+function updateWorkdaysUI(){
+  const auto=getCalendarFYWorkdays(), manual=!!TOTAL_WORKDAYS;
+  const cb=document.getElementById('workdays-manual'); if(!cb) return;
+  cb.checked=manual;
+  document.getElementById('workdays-auto').style.display=manual?'none':'';
+  document.getElementById('workdays-auto').textContent=auto;
+  document.getElementById('workdays-manual-row').style.display=manual?'flex':'none';
+  if(manual && document.activeElement!==document.getElementById('workdays-input')) document.getElementById('workdays-input').value=TOTAL_WORKDAYS;
+  document.getElementById('workdays-hint').innerHTML=manual
+    ? `Using your fixed number. The calendar count would be ${auto} (weekdays minus the holidays you've checked). Your time off is still subtracted.`
+    : `Calculated for you: every weekday in this fiscal year, minus the holidays you've checked below. Your time off is subtracted from this.`;
+}
+window.toggleManualWorkdays = async function(on){
+  if(on){
+    // Reveal the field pre-filled with the calculated count; nothing changes until they press Set
+    document.getElementById('workdays-auto').style.display='none';
+    document.getElementById('workdays-manual-row').style.display='flex';
+    const inp=document.getElementById('workdays-input'); inp.value=TOTAL_WORKDAYS||getCalendarFYWorkdays(); inp.focus(); inp.select();
+  } else {
+    TOTAL_WORKDAYS=null;
+    await window.storage.set('billable_workdays','');
+    updateWorkdaysUI(); showToast(); render();
+  }
+};
 window.saveWorkdays = async function(){
   const val=parseInt(document.getElementById('workdays-input').value)||0;
+  if(val && (val<100||val>366)){ document.getElementById('workdays-input').focus(); return; }
   TOTAL_WORKDAYS=val>0?val:null;
-  await window.storage.set('billable_workdays',val>0?String(val):''); showToast(); render();
+  await window.storage.set('billable_workdays',val>0?String(val):'');
+  updateWorkdaysUI(); showToast(); render();
 };
 
 function showToast(){ const t=document.getElementById('toast'); t.style.opacity=1; setTimeout(()=>t.style.opacity=0,1800); }
@@ -1278,7 +1312,7 @@ window.saveFYStart = async function(){
   FY_START_MONTH=val; _holidaySet=null;
   await window.storage.set('billable_fy_start',String(val));
   document.getElementById('fy-label').textContent=getFYStartLabel();
-  renderHolidaySettings();
+  renderHolidaySettings(); updateWorkdaysUI();
   showToast(); render();
 };
 
@@ -1482,7 +1516,7 @@ async function loadHolidays(){
 async function saveHolidays(){
   _holidaySet=null;
   await window.storage.set('billable_holidays',JSON.stringify({on:HOLIDAYS_ON,custom:HOLIDAYS_CUSTOM}));
-  renderHolidaySettings(); renderTimeOff(); showToast(); render();
+  renderHolidaySettings(); renderTimeOff(); updateWorkdaysUI(); showToast(); render();
 }
 // The date a holiday falls on within the current fiscal year
 function holidayInFY(id){
@@ -1536,10 +1570,9 @@ async function init(){
   document.getElementById('fy-label').textContent=getFYStartLabel();
   TARGET=await loadTarget();
   document.getElementById('target-input').value=TARGET;
-  try{ const r=await window.storage.get('billable_workdays'); const wv=r?parseInt(r.value)||0:0; if(wv>0){ TOTAL_WORKDAYS=wv; document.getElementById('workdays-input').value=wv; }
-  document.getElementById('workdays-input').placeholder='auto ('+getCalendarFYWorkdays()+')'; }catch(e){}
+  try{ const r=await window.storage.get('billable_workdays'); const wv=r?parseInt(r.value)||0:0; if(wv>0){ TOTAL_WORKDAYS=wv; } }catch(e){}
   await loadHolidays(); renderHolidaySettings();
-  await loadTimeOff(); renderTimeOff();
+  await loadTimeOff(); renderTimeOff(); updateWorkdaysUI();
   // Load non-billable config and hours
   await loadNBConfig(); await loadNBHours(); initNBSettingsUI();
   render();
