@@ -147,6 +147,7 @@ h1{font-family:var(--serif);font-size:22px;font-weight:600;color:var(--t1);lette
 .hero-mark{position:absolute;top:-5px;bottom:-5px;width:2px;margin-left:-1px;background:var(--t1);border-radius:2px;opacity:.75}
 .hero-mark::after{content:'';position:absolute;top:-3px;left:-3px;width:8px;height:8px;border-radius:50%;background:var(--t1)}
 .hero-foot{display:flex;justify-content:space-between;gap:10px;flex-wrap:wrap;font-size:12px;color:var(--t4)}
+.pills{display:flex;gap:6px;flex-wrap:wrap}
 .pill{display:inline-flex;align-items:center;gap:5px;padding:3px 10px;border-radius:99px;font-size:12px;font-weight:600}
 
 /* Section headings */
@@ -263,6 +264,15 @@ svg text{font-family:var(--sans);font-variant-numeric:tabular-nums}
 .holiday-item{display:flex;align-items:center;gap:10px;padding:7px 0;font-size:13px;color:var(--t2);cursor:pointer}
 .holiday-item input{width:16px;height:16px;margin:0;accent-color:var(--accent);flex-shrink:0}
 .holiday-item .hd{margin-left:auto;font-size:11px;color:var(--t5);white-space:nowrap;font-variant-numeric:tabular-nums}
+.timeoff-form{display:flex;align-items:center;gap:8px;flex-wrap:wrap;margin-top:10px;padding-top:12px;border-top:1px solid var(--border-sub)}
+.timeoff-form .nb-cat-name{flex:1;min-width:140px}
+.timeoff-row{display:flex;align-items:center;gap:10px;padding:8px 0;font-size:13px;color:var(--t2)}
+.timeoff-row+.timeoff-row{border-top:1px solid var(--border-sub)}
+.timeoff-row.past{opacity:.55}
+.timeoff-row .tl{font-weight:600;color:var(--t1)}
+.timeoff-row .tc{margin-left:auto;font-size:12px;color:var(--t5);white-space:nowrap}
+.card-link{display:inline-block;margin-top:8px;font-size:12px;font-weight:600;color:var(--accent-soft-fg);text-decoration:none}
+.card-link:hover{text-decoration:underline}
 .holiday-custom{display:flex;align-items:center;justify-content:space-between;padding:5px 0;font-size:13px;color:var(--t2)}
 .nb-cat-row{display:flex;align-items:center;gap:8px;padding:8px 0}
 .nb-cat-row+.nb-cat-row{border-top:1px solid var(--border-sub)}
@@ -373,12 +383,12 @@ svg text{font-family:var(--sans);font-variant-numeric:tabular-nums}
   </div>
   <div class="targets" id="weekend-targets" style="display:none"></div>
   </div>
-  <div class="section-title">Monthly Log</div>
+  <div class="section-title" style="display:flex;justify-content:space-between;align-items:baseline;gap:8px">Monthly Log <span style="text-transform:none;letter-spacing:0;font-weight:400;color:var(--t5)">Changes save automatically</span></div>
   <div class="table-wrap">
     <table>
       <thead><tr>
         <th>Month</th><th class="r">Hours</th><th class="r">Workdays</th>
-        <th class="r">Avg/Day</th><th class="r">Est. Month</th><th class="r">Status</th><th></th>
+        <th class="r">Avg/Day</th><th class="r">Est. Month</th><th class="r">Status</th>
       </tr></thead>
       <tbody id="tbody"></tbody>
     </table>
@@ -424,11 +434,11 @@ svg text{font-family:var(--sans);font-variant-numeric:tabular-nums}
       </div>
       <div class="settings-field">
         <div>
-          <div class="settings-field-label">Workdays per Year</div>
-          <div class="settings-field-hint">Used to scale pacing calculations</div>
+          <div class="settings-field-label">Workdays per Year <span style="color:var(--t5);font-weight:400">(optional)</span></div>
+          <div class="settings-field-hint">Leave blank to use the calendar (weekdays minus checked holidays). Set it only if your firm uses a fixed number. Your time off is still subtracted.</div>
         </div>
         <div style="display:flex;align-items:center;gap:6px">
-          <input type="number" id="workdays-input" value="250" min="100" max="366" step="1"
+          <input type="number" id="workdays-input" value="" placeholder="auto" min="100" max="366" step="1"
             style="width:72px" inputmode="numeric"/>
           <button class="btn btn-sm" onclick="saveWorkdays()">Set</button>
         </div>
@@ -445,6 +455,18 @@ svg text{font-family:var(--sans);font-variant-numeric:tabular-nums}
           <input type="date" id="holiday-custom-input" style="flex:1;min-width:0"/>
           <button class="btn btn-sm" onclick="addCustomHoliday()">+ Add</button>
         </div>
+      </div>
+    </div>
+    <div class="settings-group" id="timeoff-group">
+      <div class="settings-group-title">Your Time Off</div>
+      <div class="settings-field-hint" style="margin-bottom:10px">Vacation, sick days, parental leave: any weekdays you won't be working. They're taken out of your workdays, so the pace you need reflects the days you'll actually be in.</div>
+      <div id="timeoff-list"></div>
+      <div class="timeoff-form">
+        <input type="date" id="to-start" aria-label="First day off"/>
+        <span class="settings-label">to</span>
+        <input type="date" id="to-end" aria-label="Last day off"/>
+        <input type="text" id="to-label" class="nb-cat-name" placeholder="Label (e.g. Vacation)" maxlength="40"/>
+        <button class="btn btn-sm" onclick="addTimeOff()">+ Add</button>
       </div>
     </div>
     <div class="settings-group">
@@ -874,7 +896,21 @@ function getHolidaySet(){
   return _holidaySet=s;
 }
 function isHoliday(y,m,d){ return getHolidaySet().has(dateKey(y,m,d)); }
-function isWorkday(y,m,d){ const w=new Date(y,m,d).getDay(); return w>0&&w<6&&!isHoliday(y,m,d); }
+// ── Personal time off (vacation, sick, leave) ──
+let TIME_OFF=[]; // [{start:'2026-12-21', end:'2026-12-31', label:'Vacation'}]
+let _timeOffSet=null;
+function parseISO(iso){ const [y,m,d]=String(iso).split('-').map(Number); return new Date(y,m-1,d); }
+function getTimeOffSet(){
+  if(_timeOffSet) return _timeOffSet;
+  const s=new Set();
+  TIME_OFF.forEach(r=>{ const a=parseISO(r.start), b=parseISO(r.end||r.start);
+    for(const d=new Date(a.getFullYear(),a.getMonth(),a.getDate()); d<=b && s.size<20000; d.setDate(d.getDate()+1)) s.add(dateKey(d.getFullYear(),d.getMonth(),d.getDate())); });
+  return _timeOffSet=s;
+}
+function isTimeOff(y,m,d){ return getTimeOffSet().has(dateKey(y,m,d)); }
+// A "base" workday is a weekday that isn't a firm holiday; a workday also excludes your time off
+function isBaseWorkday(y,m,d){ const w=new Date(y,m,d).getDay(); return w>0&&w<6&&!isHoliday(y,m,d); }
+function isWorkday(y,m,d){ return isBaseWorkday(y,m,d)&&!isTimeOff(y,m,d); }
 
 function getWorkdays(y,m){ const d=new Date(y,m+1,0).getDate(); let c=0; for(let i=1;i<=d;i++){ if(isWorkday(y,m,i))c++; } return c; }
 function getWorkdaysRemaining(y,m,from){ const d=new Date(y,m+1,0).getDate(); let c=0; for(let i=from;i<=d;i++){ if(isWorkday(y,m,i))c++; } return c; }
@@ -897,13 +933,26 @@ function iterateFYMonths(cb){
   const fy=getFYEndYear(), MONTHS=getMonths();
   MONTHS.forEach((m,i)=>{ const mo=m.cal, cy=mo>=FY_START_MONTH?fy-1:fy; cb(m,i,cy,mo); });
 }
-function getElapsedFYWorkdays(){
-  const n=new Date(),ci=getFYMonthIndex(getCurrentFYMonth()); let raw=0;
-  iterateFYMonths((_,i,cy,cm)=>{ if(i>ci) return; raw+=i===ci?getWorkdays(cy,cm)-getWorkdaysRemaining(cy,cm,n.getDate()):getWorkdays(cy,cm); });
-  if(TOTAL_WORKDAYS){ return Math.round(raw*(TOTAL_WORKDAYS/getTotalFYWorkdays())); }
-  return raw;
+// One pass over the fiscal year. Days before today are "elapsed"; today onward is "remaining".
+// If "Workdays per Year" is set it rescales the firm calendar, and your time off is
+// subtracted after that, so the override never cancels out time off.
+function fyDayCounts(){
+  const n=new Date(), today=new Date(n.getFullYear(),n.getMonth(),n.getDate()).getTime();
+  const c={baseElapsed:0,baseRemaining:0,offElapsed:0,offRemaining:0};
+  iterateFYMonths((_,i,cy,cm)=>{ const dim=new Date(cy,cm+1,0).getDate();
+    for(let d=1;d<=dim;d++){ if(!isBaseWorkday(cy,cm,d)) continue;
+      const past=new Date(cy,cm,d).getTime()<today, off=isTimeOff(cy,cm,d);
+      if(past){ c.baseElapsed++; if(off) c.offElapsed++; } else { c.baseRemaining++; if(off) c.offRemaining++; } } });
+  c.baseTotal=c.baseElapsed+c.baseRemaining;
+  c.scale=(TOTAL_WORKDAYS&&c.baseTotal)?TOTAL_WORKDAYS/c.baseTotal:1;
+  return c;
 }
-function getTotalFYWorkdays(){ let t=0; iterateFYMonths((_,__,cy,cm)=>{ t+=getWorkdays(cy,cm); }); return t; }
+function getElapsedFYWorkdays(){ const c=fyDayCounts(); return Math.max(0,Math.round(c.baseElapsed*c.scale)-c.offElapsed); }
+function getRemainingFYWorkdays(){ const c=fyDayCounts(); return Math.max(0,Math.round(c.baseRemaining*c.scale)-c.offRemaining); }
+function getFYWorkdaysForPace(){ const c=fyDayCounts(); return Math.max(1,Math.round(c.baseTotal*c.scale)-c.offElapsed-c.offRemaining); }
+function getCalendarFYWorkdays(){ return fyDayCounts().baseTotal; } // weekdays minus holidays, no override/time off
+function getRemainingFYWorkdaysRaw(){ const c=fyDayCounts(); return c.baseRemaining-c.offRemaining; }
+function getRemainingFYTimeOff(){ return fyDayCounts().offRemaining; }
 function getRemainingFYWeekendDays(){
   const n=new Date(),ci=getFYMonthIndex(getCurrentFYMonth()); let t=0;
   iterateFYMonths((_,i,cy,cm)=>{
@@ -914,18 +963,6 @@ function getRemainingFYWeekendDays(){
   });
   return t;
 }
-function getRemainingFYWorkdaysRaw(){
-  const n=new Date(),ci=getFYMonthIndex(getCurrentFYMonth()); let raw=0;
-  iterateFYMonths((_,i,cy,cm)=>{ if(i<ci) return; raw+=i===ci?getWorkdaysRemaining(cy,cm,n.getDate()):getWorkdays(cy,cm); });
-  return raw;
-}
-function getRemainingFYWorkdays(){
-  const n=new Date(),ci=getFYMonthIndex(getCurrentFYMonth()); let raw=0;
-  iterateFYMonths((_,i,cy,cm)=>{ if(i<ci) return; raw+=i===ci?getWorkdaysRemaining(cy,cm,n.getDate()):getWorkdays(cy,cm); });
-  if(TOTAL_WORKDAYS){ return Math.round(raw*(TOTAL_WORKDAYS/getTotalFYWorkdays())); }
-  return raw;
-}
-
 async function loadData(){ try{ const r=await window.storage.get(getFYStorageKey()); return r?JSON.parse(r.value):{}; }catch(e){ return {}; } }
 async function saveData(d){ try{ await window.storage.set(getFYStorageKey(),JSON.stringify(d)); }catch(e){} }
 async function loadTarget(){ try{ const r=await window.storage.get('billable_target'); return r?parseInt(r.value)||1800:1800; }catch(e){ return 1800; } }
@@ -943,7 +980,14 @@ window.saveWorkdays = async function(){
 function showToast(){ const t=document.getElementById('toast'); t.style.opacity=1; setTimeout(()=>t.style.opacity=0,1800); }
 function fmt(n){ n=Number(n)||0; return n.toLocaleString('en-US',{minimumFractionDigits:n%1===0?0:1,maximumFractionDigits:1}); }
 
-window.render = async function render(){
+// Redraws rebuild the table; put the cursor back where it was so autosave never steals focus
+async function keepFocus(fn){
+  const a=document.activeElement, id=a&&a.id&&a.tagName==='INPUT'?a.id:null, val=id?a.value:null;
+  await fn();
+  if(id){ const n=document.getElementById(id); if(n&&n!==document.activeElement){ n.value=val; n.focus(); } }
+}
+window.render = ()=>keepFocus(renderImpl);
+async function renderImpl(){
   const MONTHS=getMonths();
   const data=await loadData();
   const ci=getFYMonthIndex(getCurrentFYMonth());
@@ -954,7 +998,7 @@ window.render = async function render(){
 
   // Current pacing: all derived from workdays elapsed (not raw month count)
   const curDailyAvg=elapsed>0?total/elapsed:0;
-  const totalWDForPace=TOTAL_WORKDAYS||getTotalFYWorkdays();
+  const totalWDForPace=getFYWorkdaysForPace();
   const curMonthlyAvg=elapsed>0?curDailyAvg*(totalWDForPace/12):0;
   const eoyProjection=elapsed>0?curDailyAvg*totalWDForPace:0;
 
@@ -963,12 +1007,28 @@ window.render = async function render(){
   const haveCol=r=>r>=1?'var(--green)':r>=0.85?'var(--yellow)':'var(--red)';   // actual ÷ target
   const needCol=r=>r<=1?'var(--green)':r<=1.25?'var(--yellow)':'var(--red)';   // needed ÷ target
   const yearPct=(elapsed+rd)>0?(elapsed/(elapsed+rd))*100:0;
-  const holidaysLeft=getRemainingFYHolidays();
+  const holidaysLeft=getRemainingFYHolidays(), timeOffLeft=getRemainingFYTimeOff();
 
   // Hero: logged vs target, with a marker for where an even pace would be today
   const evenPace=TARGET*yearPct/100, diff=total-evenPace;
   const behindTol=dailyTarget*3; // within ~3 workdays of even pace = "close"
   const paceTone=diff>=0?'green':diff>-behindTol?'yellow':'red';
+  // Last year at this same point: last FY's earlier months + the same share of this month
+  let lyPill='';
+  try{
+    const ly=await loadYearData(getFYEndYear()-1), lh=k=>parseFloat(ly[k]?.hours||0);
+    const complete=MONTHS.slice(0,ci).every(m=>lh(m.key)>0) && (ci>0||lh(MONTHS[0].key)>0);
+    if(complete){
+      const nd=new Date(), yy=nd.getFullYear(), mm=nd.getMonth(), dim=new Date(yy,mm+1,0).getDate();
+      let moAll=0, moPast=0; for(let d=1;d<=dim;d++){ if(isBaseWorkday(yy,mm,d)){ moAll++; if(d<nd.getDate()) moPast++; } }
+      const frac=moAll?moPast/moAll:0;
+      const lySoFar=MONTHS.slice(0,ci).reduce((a,m)=>a+lh(m.key),0)+lh(MONTHS[ci].key)*frac;
+      const lyDiff=total-lySoFar, r=Math.round(Math.abs(lyDiff)*10)/10;
+      const tip=`Last year by this date: ${fmt(Math.round(lySoFar*10)/10)} hrs (${ci?`${MONTHS[0].label.slice(0,3)}–${MONTHS[ci-1].label.slice(0,3)} plus `:''}${Math.round(frac*100)}% of ${MONTHS[ci].label})`;
+      lyPill=r<0.5 ? `<span class="pill badge-gray" title="${tip}">Even with last year</span>`
+        : `<span class="pill ${lyDiff>0?'badge-blue':'badge-gray'}" title="${tip}">${lyDiff>0?'▲':'▼'} ${fmt(r)} hrs ${lyDiff>0?'ahead of':'behind'} last year</span>`;
+    }
+  }catch(e){}
   const pacePill=elapsed>0
     ? `<span class="pill badge-${paceTone}">${diff>=0?'▲':'▼'} ${fmt(Math.abs(Math.round(diff*10)/10))} hrs ${diff>=0?'ahead of':'behind'} even pace</span>`
     : `<span class="pill badge-gray">Year just started</span>`;
@@ -986,7 +1046,7 @@ window.render = async function render(){
         <div class="hero-mark" style="left:${Math.min(100,yearPct)}%"></div>
       </div>
       <div class="hero-foot">
-        ${pacePill}
+        <div class="pills">${pacePill}${lyPill}</div>
         <span>${fmt(Math.round(yearPct*10)/10)}% of the workyear done</span>
       </div>
     </div>
@@ -998,7 +1058,8 @@ window.render = async function render(){
     <div class="card">
       <div class="card-label">Workdays left</div>
       <div class="card-val">${rd}</div>
-      <div class="card-sub">${elapsed} done${holidaysLeft?` · ${holidaysLeft} holiday${holidaysLeft>1?'s':''} ahead`:''}</div>
+      <div class="card-sub">${elapsed} done${holidaysLeft?` · ${holidaysLeft} holiday${holidaysLeft>1?'s':''} ahead`:''}${timeOffLeft?` · ${timeOffLeft} day${timeOffLeft>1?'s':''} off planned`:''}</div>
+      <a href="#" class="card-link" onclick="openTimeOff(event)">${timeOffLeft?'Edit time off':'+ Add time off'}</a>
     </div>`;
 
   // Current pacing section
@@ -1086,8 +1147,21 @@ window.render = async function render(){
     wePanel.innerHTML='';
   }
 
-  const tbody=document.getElementById('tbody'); tbody.innerHTML='';
-  getMonths().forEach((m,i)=>{
+  const tbody=document.getElementById('tbody');
+  const MS=getMonths();
+  // Rebuild rows only when the month order changes (e.g. new FY start month); otherwise patch
+  // cells in place so typing/Tab is never interrupted by an autosave or a sync from another device.
+  if(!(tbody.rows.length===MS.length && [...tbody.rows].every((r,i)=>r.dataset.key===MS[i].key))){
+    tbody.innerHTML='';
+    MS.forEach(m=>{ const tr=document.createElement('tr'); tr.dataset.key=m.key;
+      tr.innerHTML=`<td></td>
+      <td class="r"><input type="number" id="h-${m.key}" placeholder="0" step="0.1" inputmode="decimal" onchange="saveMonth('${m.key}')" aria-label="${m.label} hours"/></td>
+      <td class="r"><input type="number" id="d-${m.key}" placeholder="0" style="width:52px" inputmode="numeric" onchange="saveMonth('${m.key}')" aria-label="${m.label} workdays"/></td>
+      <td class="r"></td><td class="r"></td><td class="r"></td>`;
+      tbody.appendChild(tr); });
+  }
+  const setVal=(el,v)=>{ v=String(v); if(el && document.activeElement!==el && el.value!==v) el.value=v; };
+  MS.forEach((m,i)=>{
     const d=data[m.key]||{}, isCur=i===ci;
     const hrs=parseFloat(d.hours||0), days=parseInt(d.days||0), avg=days>0?fmt(hrs/days):'—';
     // Est. month: current month is projected to a full month; other months show actual
@@ -1099,21 +1173,20 @@ window.render = async function render(){
     let badge='';
     if(hrs===0) badge=`<span style="color:var(--t5)">—</span>`;
     else if(days>0){ const a=hrs/days; badge=a>=dailyTarget*1.25?`<span class="badge badge-green">Above Pace</span>`:a>=dailyTarget?`<span class="badge badge-green">On Pace</span>`:a>=dailyTarget*0.75?`<span class="badge badge-yellow">Slightly Behind</span>`:`<span class="badge badge-red">Behind Pace</span>`; }
-    const tr=document.createElement('tr'); if(isCur) tr.className='cur';
-    tr.innerHTML=`
-      <td style="color:${isCur?'var(--t1)':'var(--t2)'};font-weight:${isCur?'650':'500'}">${m.label.slice(0,3)}${isCur?' <span class="badge badge-blue" style="margin-left:4px">Now</span>':''}</td>
-      <td class="r"><input type="number" id="h-${m.key}" value="${d.hours||''}" placeholder="0" step="0.1" inputmode="decimal"/></td>
-      <td class="r"><input type="number" id="d-${m.key}" value="${d.days||''}" placeholder="0" style="width:52px" inputmode="numeric"/></td>
-      <td class="r">${avg}</td>
-      <td class="r" style="color:${isCur&&hrs>0?'var(--accent-soft-fg)':'var(--t3)'};font-weight:${isCur&&hrs>0?'600':'400'}">${estMonth}</td>
-      <td class="r">${badge}</td>
-      <td style="text-align:right"><button class="btn btn-sm btn-quiet" onclick="saveMonth('${m.key}')">Save</button></td>`;
-    tbody.appendChild(tr);
+    const tr=tbody.rows[i], c=tr.cells;
+    tr.className=isCur?'cur':'';
+    c[0].style.color=isCur?'var(--t1)':'var(--t2)'; c[0].style.fontWeight=isCur?'650':'500';
+    c[0].innerHTML=`${m.label.slice(0,3)}${isCur?' <span class="badge badge-blue" style="margin-left:4px">Now</span>':''}`;
+    setVal(c[1].querySelector('input'), d.hours||'');
+    setVal(c[2].querySelector('input'), d.days||'');
+    c[3].innerHTML=avg;
+    c[4].innerHTML=estMonth; c[4].style.color=isCur&&hrs>0?'var(--accent-soft-fg)':'var(--t3)'; c[4].style.fontWeight=isCur&&hrs>0?'600':'400';
+    c[5].innerHTML=badge;
   });
 
   // Non-billable breakdown
   renderNBBreakdown(total);
-};
+}
 const render = window.render;
 
 window.saveMonth = async function(key){
@@ -1121,7 +1194,7 @@ window.saveMonth = async function(key){
   if(!hEl) return;
   const data=await loadData();
   data[key]={hours:parseFloat(hEl.value)||0,days:parseInt(dEl.value)||0};
-  await saveData(data); showToast(); render();
+  await saveData(data); showToast(); await render();
 };
 
 // ── Theme ─────────────────────────────────────────────────────────────────
@@ -1151,7 +1224,7 @@ window.closeHistory  = function(){ document.getElementById('hist-panel').style.d
 window.switchHistTab = async function(tab){ histTab=tab; document.getElementById('hist-tab-trends').classList.toggle('active',tab==='trends'); document.getElementById('hist-tab-data').classList.toggle('active',tab==='data'); document.getElementById('hist-trends').style.display=tab==='trends'?'':'none'; document.getElementById('hist-data').style.display=tab==='data'?'':'none'; if(tab==='trends') await renderTrends(); else await renderYearDataTable(histYear); };
 window.changeHistYear = async function(y){ histYear=parseInt(y); await renderYearDataTable(histYear); };
 window.addHistYear   = async function(){ const el=document.getElementById('hist-add-year'),y=parseInt(el.value); if(!y||y<2000||y>2100) return; await ensureYearTracked(y); histYear=y; el.value=''; await renderHistory(); };
-window.saveHistMonth = async function(key,y){ const hEl=document.getElementById('hh-'+key),dEl=document.getElementById('dd-'+key); if(!hEl) return; const data=await loadYearData(y); data[key]={hours:parseFloat(hEl.value)||0,days:parseInt(dEl.value)||0}; await saveYearData(y,data); await ensureYearTracked(y); showToast(); if(y===getFYEndYear()) render(); };
+window.saveHistMonth = async function(key,y){ const hEl=document.getElementById('hh-'+key),dEl=document.getElementById('dd-'+key); if(!hEl) return; const data=await loadYearData(y); data[key]={hours:parseFloat(hEl.value)||0,days:parseInt(dEl.value)||0}; await saveYearData(y,data); await ensureYearTracked(y); showToast(); const av=document.getElementById('ha-'+key); if(av){ const h=data[key].hours,d=data[key].days; av.textContent=d>0?fmt(h/d):'—'; } if(y===getFYEndYear()) render(); };
 
 async function renderHistory(){ const years=await getAllYears(); if(!histYear) histYear=years[years.length-1]; const sel=document.getElementById('hist-year-sel'); if(sel) sel.innerHTML=years.slice().reverse().map(y=>`<option value="${y}" ${y===histYear?'selected':''}>FY ${y-1}–${y}</option>`).join(''); if(histTab==='trends') await renderTrends(); else await renderYearDataTable(histYear); }
 
@@ -1169,7 +1242,7 @@ async function renderTrends(){
   years.forEach(y=>{ mby[y]=M.map((m,i)=>{ const raw=parseFloat(allData[y][m.key]?.hours||0); return (y===curFY&&i===curMI&&curEst)?curEst.est:raw; }); });
 
   // Current FY also gets a projected year-end total (same math as "On Pace For")
-  const elapsedWD=getElapsedFYWorkdays(), fyWD=TOTAL_WORKDAYS||getTotalFYWorkdays();
+  const elapsedWD=getElapsedFYWorkdays(), fyWD=getFYWorkdaysForPace();
   const totals=years.map(y=>{ let t=0; M.forEach(m=>{ t+=parseFloat(allData[y][m.key]?.hours||0); }); const proj=(y===curFY&&t>0&&elapsedWD>0)?t/elapsedWD*fyWD:null; return {y,t,proj}; });
   const hasProj=totals.some(d=>d.proj);
   let html=`<div class="section-title">Annual Totals</div><div class="chart-wrap">${svgBar(totals)}${hasProj?`<div style="font-size:11px;color:var(--t5);margin-top:6px">This year: the solid bar shows hours logged so far, and the dashed outline shows the projected year-end total at your current pace.</div>`:''}</div>`;
@@ -1195,7 +1268,7 @@ function svgLine(labels,years,bY,curFY,curMI){ const W=620,H=200,pL=48,pR=16,pT=
   if(isProrated(li)&&li>0){ const px=pL+((li-1)/(labels.length-1))*cW, py=pT+cH-(vals[li-1]/mx)*cH; const lx=pL+(li/(labels.length-1))*cW, ly=pT+cH-(vals[li]/mx)*cH; s+=`<path d="M${px} ${py}L${lx} ${ly}" fill="none" stroke="${col}" stroke-width="2" stroke-dasharray="4,3" stroke-linecap="round"/>`; }
   vals.forEach((v,i)=>{ if(i>li||!v) return; const x=pL+(i/(labels.length-1))*cW,yy=pT+cH-(v/mx)*cH; if(isProrated(i)){ s+=`<circle cx="${x}" cy="${yy}" r="4" fill="var(--surface)" stroke="${col}" stroke-width="2"/>`; } else { s+=`<circle cx="${x}" cy="${yy}" r="3" fill="${col}"/>`; } }); }); return s+`</svg>`; }
 
-async function renderYearDataTable(y){ if(!y) return; const M=getMonths(), data=await loadYearData(y); let html=`<table><thead><tr><th>Month</th><th class="r">Hours</th><th class="r">Workdays</th><th class="r">Avg</th><th></th></tr></thead><tbody>`; M.forEach(m=>{ const d=data[m.key]||{},hrs=parseFloat(d.hours||0),days=parseInt(d.days||0),avg=days>0?fmt(hrs/days):'—'; html+=`<tr><td>${m.label.slice(0,3)}</td><td class="r"><input type="number" id="hh-${m.key}" value="${d.hours||''}" placeholder="0" step="0.1" inputmode="decimal"/></td><td class="r"><input type="number" id="dd-${m.key}" value="${d.days||''}" placeholder="0" style="width:52px" inputmode="numeric"/></td><td class="r">${avg}</td><td style="text-align:right"><button class="btn btn-sm btn-quiet" onclick="saveHistMonth('${m.key}',${y})">Save</button></td></tr>`; }); document.getElementById('hist-data-table').innerHTML=html+`</tbody></table>`; }
+async function renderYearDataTable(y){ if(!y) return; const M=getMonths(), data=await loadYearData(y); let html=`<table><thead><tr><th>Month</th><th class="r">Hours</th><th class="r">Workdays</th><th class="r">Avg</th></tr></thead><tbody>`; M.forEach(m=>{ const d=data[m.key]||{},hrs=parseFloat(d.hours||0),days=parseInt(d.days||0),avg=days>0?fmt(hrs/days):'—'; html+=`<tr><td>${m.label.slice(0,3)}</td><td class="r"><input type="number" id="hh-${m.key}" value="${d.hours||''}" placeholder="0" step="0.1" inputmode="decimal" onchange="saveHistMonth('${m.key}',${y})"/></td><td class="r"><input type="number" id="dd-${m.key}" value="${d.days||''}" placeholder="0" style="width:52px" inputmode="numeric" onchange="saveHistMonth('${m.key}',${y})"/></td><td class="r" id="ha-${m.key}">${avg}</td></tr>`; }); document.getElementById('hist-data-table').innerHTML=html+`</tbody></table>`; }
 
 // ── Settings pane ─────────────────────────────────────────────────────────
 window.openSettings = function(){ document.getElementById('settings-pane').style.display='block'; };
@@ -1285,11 +1358,12 @@ window.toggleNBBreakdown = function(){
   document.getElementById('nb-body').style.maxHeight=NB_EXPANDED?'2000px':'0';
 };
 
+window.saveNBHourEntryAt = i => NB_CATEGORIES[i] && window.saveNBHourEntry(NB_CATEGORIES[i].name);
 window.saveNBHourEntry = async function(name){
-  const el=document.getElementById('nb-h-'+CSS.escape(name));
+  const el=document.getElementById('nb-h-'+NB_CATEGORIES.findIndex(c=>c.name===name));
   if(!el) return;
   NB_HOURS[name]=parseFloat(el.value)||0;
-  await saveNBHours(); showToast(); render();
+  await saveNBHours(); showToast(); await render();
 };
 
 function renderNBBreakdown(billableTotal){
@@ -1325,30 +1399,77 @@ function renderNBBreakdown(billableTotal){
       <span style="color:var(--t5)">${NB_CATEGORIES.length} categories</span>
     </div>`;
 
-  // Category entries
-  let html='';
-  NB_CATEGORIES.forEach(c=>{
+  // Category entries — rebuilt only when the category list changes, otherwise patched in place
+  const nbEl=document.getElementById('nb-entries');
+  const sig=JSON.stringify(NB_CATEGORIES.map(c=>[c.name,c.cap]));
+  if(nbEl.dataset.sig!==sig){
+    nbEl.dataset.sig=sig;
+    nbEl.innerHTML=NB_CATEGORIES.length ? NB_CATEGORIES.map((c,i)=>`
+      <div class="nb-row" style="display:flex;align-items:center;gap:8px;padding:8px 0;border-top:1px solid var(--border-sub)">
+        <div style="flex:1;min-width:0">
+          <div style="font-size:13px;color:var(--t2);white-space:nowrap;overflow:hidden;text-overflow:ellipsis" class="nb-name"></div>
+          <div style="font-size:11px;color:var(--t5)" class="nb-meta"></div>
+          <div class="nb-cat-progress"><div class="nb-cat-progress-bar"></div></div>
+        </div>
+        <input type="number" id="nb-h-${i}" placeholder="0" step="0.5" inputmode="decimal"
+          style="width:72px;text-align:right" onchange="saveNBHourEntryAt(${i})"/>
+      </div>`).join('')
+      : `<div style="padding:12px 0;font-size:13px;color:var(--t5);text-align:center">No categories configured. Add them in Settings.</div>`;
+  }
+  NB_CATEGORIES.forEach((c,i)=>{
+    const row=nbEl.querySelectorAll('.nb-row')[i]; if(!row) return;
     const hrs=parseFloat(NB_HOURS[c.name]||0);
     const cap=c.cap>0?c.cap:NB_CAP;
     const pct=cap>0?Math.min(100,(hrs/cap)*100):0;
     const col=c.cap>0&&hrs>=c.cap?'var(--green)':hrs>0?'var(--blue)':'var(--border)';
-    const capLabel=c.cap>0?`/ ${c.cap} cap`:'no cap';
-    html+=`
-      <div style="display:flex;align-items:center;gap:8px;padding:8px 0;border-top:1px solid var(--border-sub)">
-        <div style="flex:1;min-width:0">
-          <div style="font-size:13px;color:var(--t2);white-space:nowrap;overflow:hidden;text-overflow:ellipsis">${c.name}</div>
-          <div style="font-size:11px;color:var(--t5)">${fmt(hrs)}h ${capLabel}</div>
-          <div class="nb-cat-progress"><div class="nb-cat-progress-bar" style="width:${pct}%;background:${col}"></div></div>
-        </div>
-        <input type="number" id="nb-h-${CSS.escape(c.name)}" value="${hrs||''}" placeholder="0" step="0.5"
-          style="width:72px;background:var(--surface-input);border:1px solid var(--border);border-radius:6px;
-          color:var(--t2);padding:6px 8px;font-size:14px;text-align:right" inputmode="decimal"/>
-        <button class="btn btn-sm btn-quiet" onclick="saveNBHourEntry('${c.name.replace(/'/g,"\\'")}')">Save</button>
-      </div>`;
+    row.querySelector('.nb-name').textContent=c.name;
+    row.querySelector('.nb-meta').textContent=`${fmt(hrs)}h ${c.cap>0?`/ ${c.cap} cap`:'no cap'}`;
+    const bar=row.querySelector('.nb-cat-progress-bar'); bar.style.width=pct+'%'; bar.style.background=col;
+    const inp=row.querySelector('input'); inp.setAttribute('aria-label',c.name+' hours');
+    if(document.activeElement!==inp && inp.value!==String(hrs||'')) inp.value=hrs||'';
   });
-  if(!NB_CATEGORIES.length) html=`<div style="padding:12px 0;font-size:13px;color:var(--t5);text-align:center">No categories configured. Add them in Settings.</div>`;
-  document.getElementById('nb-entries').innerHTML=html;
 }
+
+// ── Time off settings ─────────────────────────────────────────────────────
+async function loadTimeOff(){
+  try{ const r=await window.storage.get('billable_timeoff'); if(r){ const v=JSON.parse(r.value); if(Array.isArray(v)) TIME_OFF=v; } }catch(e){}
+  _timeOffSet=null;
+}
+async function saveTimeOff(){
+  _timeOffSet=null;
+  await window.storage.set('billable_timeoff',JSON.stringify(TIME_OFF));
+  renderTimeOff(); showToast(); render();
+}
+function countBaseWorkdays(startISO,endISO){
+  let n=0; const a=parseISO(startISO), b=parseISO(endISO||startISO);
+  for(const d=new Date(a.getFullYear(),a.getMonth(),a.getDate()); d<=b && n<5000; d.setDate(d.getDate()+1)) if(isBaseWorkday(d.getFullYear(),d.getMonth(),d.getDate())) n++;
+  return n;
+}
+function renderTimeOff(){
+  const el=document.getElementById('timeoff-list'); if(!el) return;
+  const fmtD=iso=>parseISO(iso).toLocaleDateString('en-US',{month:'short',day:'numeric',year:'numeric'});
+  const today=new Date(); today.setHours(0,0,0,0);
+  if(!TIME_OFF.length){ el.innerHTML=`<div style="font-size:12px;color:var(--t5)">No time off added yet.</div>`; return; }
+  const esc=t=>String(t).replace(/[&<>"]/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]));
+  el.innerHTML=TIME_OFF.map((r,i)=>({...r,i})).sort((x,y)=>x.start.localeCompare(y.start)).map(r=>{
+    const n=countBaseWorkdays(r.start,r.end), past=parseISO(r.end||r.start)<today;
+    const range=(!r.end||r.end===r.start)?fmtD(r.start):`${fmtD(r.start)} – ${fmtD(r.end)}`;
+    return `<div class="timeoff-row${past?' past':''}"><div><div class="tl">${esc(r.label||'Time off')}</div><div style="font-size:12px;color:var(--t4)">${range}</div></div>
+      <span class="tc">${n} workday${n===1?'':'s'}</span>
+      <button class="nb-cat-del" title="Remove" onclick="removeTimeOff(${r.i})">✕</button></div>`; }).join('');
+}
+window.addTimeOff=async function(){
+  const sEl=document.getElementById('to-start'), eEl=document.getElementById('to-end'), lEl=document.getElementById('to-label');
+  const ok=v=>/^\d{4}-\d{2}-\d{2}$/.test(v);
+  if(!ok(sEl.value)){ sEl.focus(); return; }
+  let start=sEl.value, end=ok(eEl.value)?eEl.value:start;
+  if(end<start) [start,end]=[end,start];
+  TIME_OFF.push({start,end,label:lEl.value.trim()});
+  sEl.value=''; eEl.value=''; lEl.value='';
+  await saveTimeOff();
+};
+window.removeTimeOff=async function(i){ TIME_OFF.splice(i,1); await saveTimeOff(); };
+window.openTimeOff=function(e){ if(e) e.preventDefault(); openSettings(); setTimeout(()=>document.getElementById('timeoff-group')?.scrollIntoView({behavior:'smooth',block:'start'}),50); };
 
 // ── Holiday settings ──────────────────────────────────────────────────────
 async function loadHolidays(){
@@ -1361,7 +1482,7 @@ async function loadHolidays(){
 async function saveHolidays(){
   _holidaySet=null;
   await window.storage.set('billable_holidays',JSON.stringify({on:HOLIDAYS_ON,custom:HOLIDAYS_CUSTOM}));
-  renderHolidaySettings(); showToast(); render();
+  renderHolidaySettings(); renderTimeOff(); showToast(); render();
 }
 // The date a holiday falls on within the current fiscal year
 function holidayInFY(id){
@@ -1415,8 +1536,10 @@ async function init(){
   document.getElementById('fy-label').textContent=getFYStartLabel();
   TARGET=await loadTarget();
   document.getElementById('target-input').value=TARGET;
-  try{ const r=await window.storage.get('billable_workdays'); const wv=r?parseInt(r.value)||0:0; if(wv>0){ TOTAL_WORKDAYS=wv; document.getElementById('workdays-input').value=wv; } }catch(e){}
+  try{ const r=await window.storage.get('billable_workdays'); const wv=r?parseInt(r.value)||0:0; if(wv>0){ TOTAL_WORKDAYS=wv; document.getElementById('workdays-input').value=wv; }
+  document.getElementById('workdays-input').placeholder='auto ('+getCalendarFYWorkdays()+')'; }catch(e){}
   await loadHolidays(); renderHolidaySettings();
+  await loadTimeOff(); renderTimeOff();
   // Load non-billable config and hours
   await loadNBConfig(); await loadNBHours(); initNBSettingsUI();
   render();
