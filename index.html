@@ -329,7 +329,6 @@ svg text{font-family:var(--sans);font-variant-numeric:tabular-nums}
       Sign in with Google
     </button>
     <div id="signin-error" style="display:none;margin-top:14px;padding:10px 14px;border-radius:8px;background:var(--bdg-red-bg);color:var(--bdg-red-fg);font-size:13px;line-height:1.5;text-align:left"></div>
-    <div class="signin-note">Your data is private and only accessible with your account.</div>
   </div>
 </div>
 
@@ -577,7 +576,7 @@ import { getAuth, GoogleAuthProvider, signInWithPopup, signInWithRedirect,
          signInWithEmailAndPassword, createUserWithEmailAndPassword }
                                     from 'https://www.gstatic.com/firebasejs/10.7.1/firebase-auth.js';
 import { initializeFirestore, persistentLocalCache, persistentMultipleTabManager,
-         doc, getDoc, setDoc, onSnapshot }
+         doc, getDoc, setDoc, onSnapshot, serverTimestamp }
                                     from 'https://www.gstatic.com/firebasejs/10.7.1/firebase-firestore.js';
 
 // ── Firebase init ─────────────────────────────────────────────────────────
@@ -747,6 +746,22 @@ async function migrateFromLocalStorage(uid) {
   } catch(e) { console.warn('Migration skipped:', e.message); }
 }
 
+// ── Last active ───────────────────────────────────────────────────────────
+// Stamps lastActive (and email, for readability) on the user's own record once a day,
+// so the Firebase console shows when each person last used the app.
+let _lastActiveDay = null;
+function recordActivity(user) {
+  if (!user) return;
+  const n = new Date(), day = n.getFullYear() + '-' + (n.getMonth() + 1) + '-' + n.getDate();
+  if (_lastActiveDay === day) return;
+  _lastActiveDay = day;
+  setDoc(doc(db, 'users', user.uid), { lastActive: serverTimestamp(), email: user.email || '' }, { merge: true })
+    .catch(e => console.warn('lastActive skipped:', e.message));
+}
+document.addEventListener('visibilitychange', () => {
+  if (document.visibilityState === 'visible' && currentUser) recordActivity(currentUser);
+});
+
 // ── Real-time listener: re-render whenever another device saves ───────────
 function setupListener(uid) {
   if (_unsubscribe) _unsubscribe();
@@ -785,6 +800,7 @@ function setupListener(uid) {
         user.displayName?.split(' ')[0] || user.email;
       await migrateFromLocalStorage(user.uid);
       setupListener(user.uid);
+      recordActivity(user);
       init();
     } else {
       setBtnState(false);
