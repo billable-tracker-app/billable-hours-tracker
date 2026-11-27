@@ -5,7 +5,7 @@
 // - The Firebase SDK (gstatic, versioned URLs) is cached on first use so the
 //   app can start offline.
 // - Firestore/auth traffic is never touched.
-const CACHE = 'billable-tracker-v29';
+const CACHE = 'billable-tracker-v30';
 const ASSETS = ['./', './index.html', './manifest.json', './icon-192.png', './icon-512.png'];
 const NETWORK_TIMEOUT_MS = 4000;
 

@@ -169,6 +169,8 @@ h1{font-family:var(--serif);font-size:22px;font-weight:600;color:var(--t1);lette
 .targets{display:grid;grid-template-columns:repeat(3,1fr);gap:12px;margin-bottom:12px}
 @media(min-width:481px){.targets .span2{grid-column:span 2}}
 @media(max-width:480px){.targets{grid-template-columns:1fr}}
+.targets.two{grid-template-columns:repeat(2,1fr)}
+@media(max-width:480px){.targets.two{grid-template-columns:1fr}}
 .tcard{padding:14px 16px}
 .tcard-val{font-size:26px;font-weight:650;letter-spacing:-.02em;line-height:1.15;margin-bottom:3px}
 .tcard-sub{font-size:12px;color:var(--t5)}
@@ -381,6 +383,11 @@ svg text{font-family:var(--sans);font-variant-numeric:tabular-nums}
   <div class="section">
   <div class="section-title">Your Pace So Far</div>
   <div class="targets" id="current-pacing"></div>
+  </div>
+  <div class="section" id="compare-section" style="display:none">
+  <div class="section-title">Compared With Past Years</div>
+  <div class="targets two" id="compare"></div>
+  <div class="settings-field-hint" id="compare-basis" style="margin:-2px 2px 0"></div>
   </div>
   <div class="section">
   <div class="section-title">Pace Needed for the Rest of the Year</div>
@@ -804,7 +811,7 @@ function recordActivity(user) {
     .catch(e => console.warn('lastActive skipped:', e.message));
 }
 document.addEventListener('visibilitychange', () => {
-  if (document.visibilityState === 'visible' && currentUser) recordActivity(currentUser);
+  if (document.visibilityState === 'visible' && currentUser) { try { recordActivity(currentUser); } catch (e) {} }
 });
 
 // ── Real-time listener: re-render whenever another device saves ───────────
@@ -845,8 +852,8 @@ function setupListener(uid) {
         user.displayName?.split(' ')[0] || user.email;
       await migrateFromLocalStorage(user.uid);
       setupListener(user.uid);
-      recordActivity(user);
       init();
+      try { recordActivity(user); } catch (e) { console.warn('lastActive skipped:', e.message); }
     } else {
       setBtnState(false);
       signInScreen.style.display = 'flex';
@@ -1091,11 +1098,21 @@ async function renderImpl(){
   const rd=getRemainingFYWorkdays(), npd=rd>0?remaining/rd:0;
   const elapsed=getElapsedFYWorkdays();
 
-  // Current pacing: all derived from workdays elapsed (not raw month count)
-  const curDailyAvg=elapsed>0?total/elapsed:0;
+  // "Logged through" point: pace can only be judged on hours you've actually entered.
+  // This month counts the workdays you entered for it (or, if you entered hours but no days,
+  // the workdays passed so far); if you haven't logged this month yet it counts as 0 days.
+  const nd0=new Date(), moWD0=getWorkdays(nd0.getFullYear(),nd0.getMonth());
+  const passed0=moWD0-getWorkdaysRemaining(nd0.getFullYear(),nd0.getMonth(),nd0.getDate());
+  const cur0=data[MONTHS[ci].key]||{}, cH0=parseFloat(cur0.hours||0), cD0=parseInt(cur0.days||0);
+  const thruToday0=moWD0-getWorkdaysRemaining(nd0.getFullYear(),nd0.getMonth(),nd0.getDate()+1); // workdays so far incl. today
+  const curPart=cD0>0?Math.min(cD0,thruToday0):(cH0>0?passed0:0);
+  const elapsedLogged=Math.max(0,elapsed-passed0+curPart);
+
+  // Current pacing: per workday logged (not raw month count)
+  const curDailyAvg=elapsedLogged>0?total/elapsedLogged:0;
   const totalWDForPace=getFYWorkdaysForPace();
-  const curMonthlyAvg=elapsed>0?curDailyAvg*(totalWDForPace/12):0;
-  const eoyProjection=elapsed>0?curDailyAvg*totalWDForPace:0;
+  const curMonthlyAvg=elapsedLogged>0?curDailyAvg*(totalWDForPace/12):0;
+  const eoyProjection=elapsedLogged>0?curDailyAvg*totalWDForPace:0;
 
   // Pace colors are relative to the user's own target, not fixed hour thresholds
   const dailyTarget=totalWDForPace>0?TARGET/totalWDForPace:8;
@@ -1105,26 +1122,43 @@ async function renderImpl(){
   const holidaysLeft=getRemainingFYHolidays(), timeOffLeft=getRemainingFYTimeOff();
 
   // Hero: logged vs target, with a marker for where an even pace would be today
-  const evenPace=TARGET*yearPct/100, diff=total-evenPace;
+  const evenPace=totalWDForPace>0?TARGET*elapsedLogged/totalWDForPace:0, diff=total-evenPace;  // even pace at the logged-through point
   const behindTol=dailyTarget*3; // within ~3 workdays of even pace = "close"
   const paceTone=diff>=0?'green':diff>-behindTol?'yellow':'red';
-  // Last year at this same point: last FY's earlier months + the same share of this month
-  let lyPill='';
+  // ── Compared with past years, "by this point" ──
+  // Full months before this one, plus the same SHARE of this month that you've logged:
+  //   share = workdays you entered for this month ÷ workdays in this month (holidays/time off excluded).
+  // If you haven't logged this month yet, share = 0 (compare through last month).
+  // If you logged hours but no workdays, fall back to the share of this month's workdays already passed.
+  let lyPill='', cmp=null;
   try{
-    const ly=await loadYearData(getFYEndYear()-1), lh=k=>parseFloat(ly[k]?.hours||0);
-    const complete=MONTHS.slice(0,ci).every(m=>lh(m.key)>0) && (ci>0||lh(MONTHS[0].key)>0);
-    if(complete){
-      const nd=new Date(), yy=nd.getFullYear(), mm=nd.getMonth(), dim=new Date(yy,mm+1,0).getDate();
-      let moAll=0, moPast=0; for(let d=1;d<=dim;d++){ if(isBaseWorkday(yy,mm,d)){ moAll++; if(d<nd.getDate()) moPast++; } }
-      const frac=moAll?moPast/moAll:0;
-      const lySoFar=MONTHS.slice(0,ci).reduce((a,m)=>a+lh(m.key),0)+lh(MONTHS[ci].key)*frac;
-      const lyDiff=total-lySoFar, r=Math.round(Math.abs(lyDiff)*10)/10;
-      const tip=`Last year by this date: ${fmt(Math.round(lySoFar*10)/10)} hrs (${ci?`${MONTHS[0].label.slice(0,3)}–${MONTHS[ci-1].label.slice(0,3)} plus `:''}${Math.round(frac*100)}% of ${MONTHS[ci].label})`;
-      lyPill=r<0.5 ? `<span class="pill badge-gray" title="${tip}">Even with last year</span>`
-        : `<span class="pill ${lyDiff>0?'badge-blue':'badge-gray'}" title="${tip}">${lyDiff>0?'▲':'▼'} ${fmt(r)} hrs ${lyDiff>0?'ahead of':'behind'} last year</span>`;
+    const nd=new Date(), cyy=nd.getFullYear(), cmm=nd.getMonth(), moWD=getWorkdays(cyy,cmm);
+    const curRow=data[MONTHS[ci].key]||{}, curH=parseFloat(curRow.hours||0), curD=parseInt(curRow.days||0);
+    const mon=MONTHS[ci].label, prevMon=ci>0?MONTHS[ci-1].label:null;
+    let share, basis;
+    if(curH<=0&&curD<=0){ share=0; basis=prevMon?`Through the end of ${prevMon} (you haven't logged ${mon} yet)`:null; }
+    else if(curD>0){ const thru=moWD-getWorkdaysRemaining(cyy,cmm,nd.getDate()+1), used=Math.min(curD,thru); share=moWD?used/moWD:0; basis=`${prevMon?`Through ${prevMon}, plus `:''}${used} of ${moWD} ${mon} workdays (the days you've logged)`; }
+    else { const passed=moWD-getWorkdaysRemaining(cyy,cmm,nd.getDate()); share=moWD?passed/moWD:0; basis=`${prevMon?`Through ${prevMon}, plus `:''}${passed} of ${moWD} ${mon} workdays so far`; }
+    if(basis){
+      const curFY=getFYEndYear(), years=(await getAllYears()).filter(y=>y<curFY);
+      const points=[];
+      for(const y of years){
+        const yd=await loadYearData(y), h=k=>parseFloat(yd[k]?.hours||0);
+        // Only use a year if every month we need is filled in, so gaps can't skew the comparison
+        if(!MONTHS.slice(0,ci).every(m=>h(m.key)>0) || (share>0&&h(MONTHS[ci].key)<=0)) continue;
+        points.push({y, v:MONTHS.slice(0,ci).reduce((a,m)=>a+h(m.key),0)+h(MONTHS[ci].key)*share});
+      }
+      const ly=points.find(p=>p.y===curFY-1);
+      const avg=points.length>=2?points.reduce((a,p)=>a+p.v,0)/points.length:null;
+      if(ly||avg!==null) cmp={basis, ly, avg, n:points.length, span:points.length?`FY'${String(points[0].y).slice(2)}–'${String(points.at(-1).y).slice(2)}`:''};
+      if(ly){
+        const d=total-ly.v, r=Math.round(Math.abs(d)*10)/10;
+        lyPill=r<0.5?`<span class="pill badge-gray">Even with last year</span>`
+          :`<span class="pill ${d>0?'badge-blue':'badge-gray'}">${d>0?'▲':'▼'} ${fmt(r)} hrs ${d>0?'ahead of':'behind'} last year</span>`;
+      }
     }
-  }catch(e){}
-  const pacePill=elapsed>0
+  }catch(e){ console.warn('compare skipped',e); }
+  const pacePill=elapsedLogged>0
     ? `<span class="pill badge-${paceTone}">${diff>=0?'▲':'▼'} ${fmt(Math.abs(Math.round(diff*10)/10))} hrs ${diff>=0?'ahead of':'behind'} even pace</span>`
     : `<span class="pill badge-gray">Year just started</span>`;
   document.getElementById('metrics').innerHTML=`
@@ -1138,7 +1172,7 @@ async function renderImpl(){
       </div>
       <div class="hero-bar" title="Marker = where an even pace would put you today (${fmt(Math.round(evenPace))} hrs)">
         <div class="hero-fill" style="width:${pct}%;${pct>=100?'background:var(--green)':''}"></div>
-        <div class="hero-mark" style="left:${Math.min(100,yearPct)}%"></div>
+        <div class="hero-mark" style="left:${Math.min(100,TARGET?evenPace/TARGET*100:0)}%"></div>
       </div>
       <div class="hero-foot">
         <div class="pills">${pacePill}${lyPill}</div>
@@ -1161,10 +1195,10 @@ async function renderImpl(){
   const projColor=haveCol(eoyProjection/TARGET);
   const cmaColor=haveCol(curMonthlyAvg/(TARGET/12));
   const cdaColor=haveCol(curDailyAvg/dailyTarget);
-  document.getElementById('current-pacing').innerHTML=elapsed>0?`
+  document.getElementById('current-pacing').innerHTML=elapsedLogged>0?`
     <div class="tcard"><div class="tcard-label">Current Daily Avg</div>
       <div class="tcard-val" style="color:${cdaColor}">${fmt(curDailyAvg)}h</div>
-      <div class="tcard-sub">${elapsed} workdays elapsed</div></div>
+      <div class="tcard-sub">over ${elapsedLogged} workday${elapsedLogged===1?'':'s'} logged</div></div>
     <div class="tcard"><div class="tcard-label">Current Monthly Avg</div>
       <div class="tcard-val" style="color:${cmaColor}">${fmt(curMonthlyAvg)}h</div>
       <div class="tcard-sub">based on daily pace</div></div>
@@ -1173,6 +1207,21 @@ async function renderImpl(){
       <div class="tcard-sub">projected EOY total</div></div>`
     :`<div class="tcard" style="grid-column:1/-1;text-align:center"><div class="tcard-label">No data yet</div>
       <div class="tcard-sub" style="margin-top:4px">Enter hours below to see your current pace</div></div>`;
+
+  // Compared with past years section
+  const cmpEl=document.getElementById('compare'), cmpSec=document.getElementById('compare-section');
+  if(cmp){
+    const r1=x=>Math.round(x*10)/10;
+    const card=(label,ref,sub)=>{ const d=total-ref, col=d>=0?'var(--green)':(d>-dailyTarget*3?'var(--yellow)':'var(--red)');
+      return `<div class="tcard"><div class="tcard-label">${label}</div>
+        <div class="tcard-val" style="color:${col}">${d>=0?'+':'−'}${fmt(r1(Math.abs(d)))}h</div>
+        <div class="tcard-sub">${fmt(r1(total))}h now vs ${fmt(r1(ref))}h ${sub}</div></div>`; };
+    cmpEl.innerHTML=(cmp.ly?card('vs Last Year',cmp.ly.v,'last year'):'')
+      +(cmp.avg!==null?card(`vs Your Average (${cmp.n} yrs)`,cmp.avg,`avg, ${cmp.span}`)
+        :`<div class="tcard"><div class="tcard-label">vs Your Average</div><div class="tcard-sub" style="margin-top:6px">Add more past years under Past Years &amp; Trends to compare against your average.</div></div>`);
+    document.getElementById('compare-basis').textContent=cmp.basis+', compared with the same point in past years.';
+    cmpSec.style.display='';
+  } else cmpSec.style.display='none';
 
   // Required pace (remaining)
   // Everything below is based on WORKDAYS left (never whole calendar months),
