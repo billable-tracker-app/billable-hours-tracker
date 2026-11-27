@@ -176,6 +176,22 @@ h1{font-family:var(--serif);font-size:22px;font-weight:600;color:var(--t1);lette
 .tcard-sub{font-size:12px;color:var(--t5)}
 
 /* What-if strip */
+.wi-toggle{background:none;border:none;font-family:inherit;font-size:12px;font-weight:600;color:var(--accent-soft-fg);
+  cursor:pointer;padding:4px 8px;border-radius:99px;text-transform:none;letter-spacing:0;transition:background .15s}
+.wi-toggle:hover,.wi-toggle.on{background:var(--accent-soft)}
+.whatif-panel{margin-bottom:12px;border-style:dashed;border-color:var(--border)}
+.wi-head{display:flex;justify-content:space-between;align-items:flex-start;gap:10px;margin-bottom:14px}
+.wi-grid{display:grid;grid-template-columns:repeat(4,1fr);gap:12px;margin-bottom:14px}
+@media(max-width:720px){.wi-grid{grid-template-columns:repeat(2,1fr)}}
+.wi-field{display:flex;flex-direction:column;gap:5px;font-size:12px;font-weight:600;color:var(--t4)}
+.wi-field>div{display:flex;align-items:center;gap:6px}
+.wi-field input{width:80px}
+.wi-field em{font-style:normal;font-weight:400;color:var(--t5);font-size:11px;line-height:1.2}
+.wi-out{border-top:1px solid var(--border-sub);padding-top:12px;display:grid;grid-template-columns:repeat(3,1fr);gap:12px}
+@media(max-width:720px){.wi-out{grid-template-columns:1fr}}
+.wi-out .wi-k{font-size:11px;font-weight:600;color:var(--t5);text-transform:uppercase;letter-spacing:.07em}
+.wi-out .wi-v{font-size:22px;font-weight:650;color:var(--t1);letter-spacing:-.02em;font-variant-numeric:tabular-nums;margin:2px 0}
+.wi-out .wi-s{font-size:12px;color:var(--t4)}
 .whatif{display:flex;align-items:center;gap:8px;flex-wrap:wrap;padding:10px 14px;margin-bottom:12px;
   border:1px dashed var(--border);border-radius:var(--radius);background:var(--surface-hi)}
 .whatif .settings-label{font-size:13px;color:var(--t3)}
@@ -390,16 +406,30 @@ svg text{font-family:var(--sans);font-variant-numeric:tabular-nums}
   <div class="settings-field-hint" id="compare-basis" style="margin:-2px 2px 0"></div>
   </div>
   <div class="section">
-  <div class="section-title">Pace Needed for the Rest of the Year</div>
-  <div class="targets" id="targets"></div>
-  <div id="weekend-sim" class="whatif">
-    <span class="settings-label">What if I also work</span>
-    <input type="number" id="weekend-hrs" value="" placeholder="0" min="0" max="24" step="0.5"
-      style="width:64px" inputmode="decimal" onkeydown="if(event.key==='Enter')render()"/>
-    <span class="settings-label">hrs/weekend day?</span>
-    <button class="btn btn-sm btn-quiet" onclick="render()">Update</button>
+  <div class="section-title" style="display:flex;justify-content:space-between;align-items:center;gap:8px">
+    <span>Pace Needed for the Rest of the Year</span>
+    <button class="wi-toggle" id="wi-toggle" onclick="toggleWhatIf()"
+      title="Experiment: a different target, extra days off, weekend work, or a daily rate. Nothing is saved.">🧪 Try a what-if</button>
   </div>
-  <div class="targets" id="weekend-targets" style="display:none"></div>
+  <div class="targets" id="targets"></div>
+  <div class="card whatif-panel" id="whatif" style="display:none">
+    <div class="wi-head">
+      <div><div class="card-label" style="margin:0">What-if</div>
+        <div class="card-sub">Try different numbers and see the effect. Nothing here is saved.</div></div>
+      <div style="display:flex;gap:6px"><button class="btn-ghost" onclick="resetWhatIf()">Reset</button><button class="btn-ghost" onclick="toggleWhatIf(false)">Close</button></div>
+    </div>
+    <div class="wi-grid">
+      <label class="wi-field"><span>Target</span>
+        <div><input type="number" id="wi-target" min="0" step="50" inputmode="numeric" oninput="updateWhatIf()"/><em>hrs</em></div></label>
+      <label class="wi-field"><span>Extra days off</span>
+        <div><input type="number" id="wi-off" min="0" step="1" placeholder="0" inputmode="numeric" oninput="updateWhatIf()"/><em>workdays</em></div></label>
+      <label class="wi-field"><span>Weekend work</span>
+        <div><input type="number" id="wi-we" min="0" max="24" step="0.5" placeholder="0" inputmode="decimal" oninput="updateWhatIf()"/><em>hrs / weekend day</em></div></label>
+      <label class="wi-field"><span>If I bill</span>
+        <div><input type="number" id="wi-rate" min="0" max="24" step="0.5" placeholder="—" inputmode="decimal" oninput="updateWhatIf()"/><em>hrs / workday</em></div></label>
+    </div>
+    <div class="wi-out" id="wi-out"></div>
+  </div>
   </div>
   <div class="section-title" style="display:flex;justify-content:space-between;align-items:baseline;gap:8px">Monthly Log <span style="text-transform:none;letter-spacing:0;font-weight:400;color:var(--t5)">Changes save automatically</span></div>
   <div class="table-wrap">
@@ -1263,33 +1293,9 @@ async function renderImpl(){
       <div class="tcard-sub">per full month · ${fmt(r1(needThisMonth))}h more by ${monthEnd} (${rdThisMonth} workday${rdThisMonth===1?'':'s'})</div></div>`}`;
   }
 
-  // ── Weekend "what if" simulation ──
-  const weInput=document.getElementById('weekend-hrs');
-  const wePanel=document.getElementById('weekend-targets');
-  const weHrs=parseFloat(weInput?.value)||0;
-  if(weHrs>0){
-    const weDays=getRemainingFYWeekendDays();
-    const weTotal=weDays*weHrs;
-    const adjRemaining=Math.max(0,remaining-weTotal);
-    const adjNpd=rd>0?adjRemaining/rd:0;
-    const adjWaN=adjNpd*5;
-    const adc=needCol(adjNpd/dailyTarget);
-    const awc=needCol(adjWaN/(dailyTarget*5));
-    wePanel.style.display='';
-    wePanel.innerHTML=`
-      <div class="tcard" style="border:1px solid var(--border)"><div class="tcard-label">Adj. Daily</div>
-        <div class="tcard-val" style="color:${adc}">${fmt(adjNpd)}h</div>
-        <div class="tcard-sub">weekdays only</div></div>
-      <div class="tcard" style="border:1px solid var(--border)"><div class="tcard-label">Adj. Weekly</div>
-        <div class="tcard-val" style="color:${awc}">${fmt(adjWaN)}h</div>
-        <div class="tcard-sub">+${fmt(weHrs)}h/wknd day</div></div>
-      <div class="tcard" style="border:1px solid var(--border)"><div class="tcard-label">Weekend Hrs</div>
-        <div class="tcard-val" style="color:var(--blue)">${fmt(weTotal)}h</div>
-        <div class="tcard-sub">${weDays} days left</div></div>`;
-  } else {
-    wePanel.style.display='none';
-    wePanel.innerHTML='';
-  }
+  // Numbers the what-if panel works from
+  WI_BASE={total, rd, npd, dailyTarget};
+  if(document.getElementById('whatif').style.display!=='none') updateWhatIf();
 
   const tbody=document.getElementById('tbody');
   const MS=getMonths();
@@ -1339,6 +1345,56 @@ window.saveMonth = async function(key){
   const data=await loadData();
   data[key]={hours:parseFloat(hEl.value)||0,days:parseInt(dEl.value)||0};
   await saveData(data); showToast(); await render();
+};
+
+// ── What-if scratchpad (nothing saved) ─────────────────────────────────────
+let WI_BASE=null;
+window.toggleWhatIf=function(force){
+  const p=document.getElementById('whatif'), open=force===undefined?p.style.display==='none':force;
+  p.style.display=open?'':'none';
+  document.getElementById('wi-toggle').classList.toggle('on',open);
+  document.getElementById('wi-toggle').textContent=open?'🧪 Hide what-if':'🧪 Try a what-if';
+  if(open){ const t=document.getElementById('wi-target'); if(!t.value) t.value=TARGET; updateWhatIf(); p.scrollIntoView({block:'nearest',behavior:'smooth'}); }
+};
+window.resetWhatIf=function(){
+  document.getElementById('wi-target').value=TARGET;
+  ['wi-off','wi-we','wi-rate'].forEach(id=>document.getElementById(id).value='');
+  updateWhatIf();
+};
+window.updateWhatIf=function(){
+  if(!WI_BASE) return;
+  const num=id=>Math.max(0,parseFloat(document.getElementById(id).value)||0);
+  const T=num('wi-target')||TARGET, off=Math.floor(num('wi-off')), we=num('wi-we'), rate=num('wi-rate');
+  const {total, rd, npd} = WI_BASE;
+  const r1=x=>Math.round(x*10)/10;
+  const weDays=getRemainingFYWeekendDays(), weTotal=we*weDays;
+  const rdAdj=Math.max(0,rd-off);
+  const need=Math.max(0,T-total-weTotal);
+  const out=[];
+  // 1. Daily pace needed under these assumptions
+  if(need<=0) out.push(['Daily needed','0h',`${we?'With that weekend work, you':'You'}'ve already covered ${fmt(T)}`]);
+  else if(rdAdj<=0) out.push(['Daily needed','—','No workdays left with those days off']);
+  else { const d=need/rdAdj, delta=d-npd;
+    out.push(['Daily needed',`${fmt(r1(d))}h`,`per workday · ${Math.abs(delta)<0.05?'same as now':`${delta>0?'+':'−'}${fmt(r1(Math.abs(delta)))}h vs now (${fmt(r1(npd))}h)`} · ${rdAdj} workdays`]); }
+  // 2. What the weekends / days off contribute
+  out.push(we?['Weekend hours',`${fmt(r1(weTotal))}h`,`${fmt(we)}h × ${weDays} weekend days left`]
+             :['Workdays left',`${rdAdj}`,off?`${rd} − ${off} extra day${off>1?'s':''} off`:'add weekend work or days off above']);
+  // 3. Where a given daily rate gets you
+  if(rate>0){
+    const finish=total+rate*rdAdj+weTotal, diff=finish-T;
+    // Walk forward day by day to find when the target is reached (extra days off spread evenly)
+    let acc=total, hit=null; const eff=rd>0?rate*rdAdj/rd:0;
+    const n=new Date(), end=new Date(getFYEndYear(),FY_START_MONTH,1);
+    if(acc>=T) hit=n;
+    for(const d=new Date(n.getFullYear(),n.getMonth(),n.getDate()); !hit && d<end; d.setDate(d.getDate()+1)){
+      const w=d.getDay(); acc+= isWorkday(d.getFullYear(),d.getMonth(),d.getDate())?eff:(w===0||w===6?we:0);
+      if(acc>=T) hit=new Date(d);
+    }
+    out.push([`At ${fmt(rate)}h / workday`,`${fmt(Math.round(finish))}h`,
+      diff>=0?`+${fmt(Math.round(diff))} over target · you'd hit ${fmt(T)} ${hit?'around '+hit.toLocaleDateString('en-US',{month:'short',day:'numeric'}):'at year end'}`
+             :`${fmt(Math.round(-diff))}h short of ${fmt(T)} by year end`]);
+  } else out.push(['At a daily rate','—','Enter hours per workday to see where you\'d finish']);
+  document.getElementById('wi-out').innerHTML=out.map(([k,v,sub])=>`<div><div class="wi-k">${k}</div><div class="wi-v">${v}</div><div class="wi-s">${sub}</div></div>`).join('');
 };
 
 // ── Theme ─────────────────────────────────────────────────────────────────
