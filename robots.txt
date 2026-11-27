@@ -1,0 +1,3 @@
+User-agent: *
+Allow: /
+Sitemap: https://billable-tracker-app.github.io/billable-hours-tracker/sitemap.xml

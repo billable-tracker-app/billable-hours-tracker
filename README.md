@@ -1,6 +1,6 @@
 # Billable Hours Tracker
 
-Track your billable hours against your annual target, and see exactly what pace you need to hit it.
+A free billable hours tracker for **Big Law associates and law firm attorneys**. Track your hours against your annual billable target, and see exactly what pace you need to hit it.
 
 **Open the app → https://billable-tracker-app.github.io/billable-hours-tracker/**
 
