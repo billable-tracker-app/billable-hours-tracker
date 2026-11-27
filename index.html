@@ -173,6 +173,11 @@ svg text{font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',sans-serif}
   background:#fff;border-radius:50%;transition:transform .2s}
 .nb-switch.on{background:var(--blue)}
 .nb-switch.on::after{transform:translateX(20px)}
+.holiday-list{display:grid;grid-template-columns:repeat(auto-fill,minmax(230px,1fr));gap:2px 14px}
+.holiday-item{display:flex;align-items:center;gap:8px;padding:6px 0;font-size:13px;color:var(--t2);cursor:pointer}
+.holiday-item input{width:16px;height:16px;margin:0;accent-color:var(--blue);flex-shrink:0}
+.holiday-item .hd{margin-left:auto;font-size:11px;color:var(--t5);white-space:nowrap}
+.holiday-custom{display:flex;align-items:center;justify-content:space-between;padding:5px 0;font-size:13px;color:var(--t2)}
 .nb-cat-row{display:flex;align-items:center;gap:8px;padding:8px 0}
 .nb-cat-row+.nb-cat-row{border-top:1px solid var(--border-sub)}
 .nb-cat-name{flex:1;background:var(--surface-input);border:1px solid var(--border);border-radius:6px;
@@ -336,6 +341,19 @@ svg text{font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',sans-serif}
       </div>
     </div>
     <div class="settings-group">
+      <div class="settings-group-title">Firm Holidays</div>
+      <div class="settings-field-hint" style="margin-bottom:10px">Checked holidays aren't counted as workdays, so pacing, workdays left and monthly estimates exclude them. Dates shown are for this fiscal year, moved to the nearest weekday when they fall on a weekend.</div>
+      <div id="holiday-list" class="holiday-list"></div>
+      <div style="border-top:1px solid var(--border-sub);margin-top:10px;padding-top:12px">
+        <div class="settings-field-label" style="font-weight:600;margin-bottom:6px">Other firm days off</div>
+        <div id="holiday-custom-list"></div>
+        <div style="display:flex;align-items:center;gap:6px;margin-top:6px">
+          <input type="date" id="holiday-custom-input" style="flex:1;min-width:0"/>
+          <button class="btn" style="padding:6px 12px;font-size:12px" onclick="addCustomHoliday()">+ Add</button>
+        </div>
+      </div>
+    </div>
+    <div class="settings-group">
       <div class="settings-group-title">Non-Billable Bonus Hours</div>
       <div class="settings-field">
         <div>
@@ -404,7 +422,7 @@ svg text{font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',sans-serif}
     <div class="hist-header">
       <div style="display:flex;align-items:center;gap:12px">
         <button class="btn-ghost" onclick="closeHistory()">← Back</button>
-        <span style="font-size:16px;font-weight:600;color:var(--t1)">📈 History &amp; Trends</span>
+        <span style="font-size:16px;font-weight:600;color:var(--t1)">📈 Past Years &amp; Trends</span>
       </div>
       <div class="add-year-row">
         <span style="font-size:12px;color:var(--t5)">Add FY end year:</span>
@@ -472,8 +490,11 @@ window.storage = {
   },
   set: async (key, value) => {
     _cache = { ..._cache, [key]: value };
-    await setDoc(doc(db, 'users', currentUser.uid), { [key]: value }, { merge: true });
-    flashSync();
+    // Don't await the server: offline, setDoc only resolves once it reconnects.
+    // Firestore queues the write locally and syncs it automatically.
+    setDoc(doc(db, 'users', currentUser.uid), { [key]: value }, { merge: true })
+      .then(flashSync)
+      .catch(e => console.warn('Save failed:', e.message));
     return true;
   }
 };
@@ -622,7 +643,7 @@ function setupListener(uid) {
     console.error('Redirect result error:', e);
     setBtnState(false);
     if (e.code === 'auth/unauthorized-domain') {
-      setSignInError('This domain is not authorised in Firebase. Add billable-tracker-app.github.io under Authentication → Settings → Authorised domains.');
+      setSignInError('This domain is not authorised in Firebase. Add ' + location.hostname + ' under Authentication → Settings → Authorised domains.');
     } else {
       setSignInError('Sign-in failed: ' + (e.message || e.code));
     }
@@ -704,8 +725,80 @@ function getFYStartLabel(){
 function getFYStorageKey(){ return 'billable_fy'+getFYEndYear(); }
 function getCurrentFYMonth(){ const c2k=getCALtoKey(); return c2k[new Date().getMonth()]||getMonths()[0].key; }
 function getFYMonthIndex(key){ return getMonths().findIndex(m=>m.key===key); }
-function getWorkdays(y,m){ const d=new Date(y,m+1,0).getDate(); let c=0; for(let i=1;i<=d;i++){ const w=new Date(y,m,i).getDay(); if(w&&w<6)c++; } return c; }
-function getWorkdaysRemaining(y,m,from){ const d=new Date(y,m+1,0).getDate(); let c=0; for(let i=from;i<=d;i++){ const w=new Date(y,m,i).getDay(); if(w&&w<6)c++; } return c; }
+// ── Firm holidays (excluded from all workday counts) ──────────────────────
+const HOLIDAY_DEFS=[
+  {id:'newyear',label:"New Year's Day",def:true},
+  {id:'mlk',label:'MLK Day',def:true},
+  {id:'presidents',label:"Presidents' Day",def:false},
+  {id:'goodfriday',label:'Good Friday',def:false},
+  {id:'memorial',label:'Memorial Day',def:true},
+  {id:'juneteenth',label:'Juneteenth',def:true},
+  {id:'july4',label:'Independence Day',def:true},
+  {id:'labor',label:'Labor Day',def:true},
+  {id:'columbus',label:"Columbus / Indigenous Peoples' Day",def:false},
+  {id:'veterans',label:'Veterans Day',def:false},
+  {id:'thanksgiving',label:'Thanksgiving',def:true},
+  {id:'blackfriday',label:'Day after Thanksgiving',def:true},
+  {id:'xmaseve',label:'Christmas Eve',def:false},
+  {id:'christmas',label:'Christmas Day',def:true},
+  {id:'nye',label:"New Year's Eve",def:false},
+];
+let HOLIDAYS_ON=HOLIDAY_DEFS.filter(h=>h.def).map(h=>h.id);
+let HOLIDAYS_CUSTOM=[]; // ['2026-12-24', ...] (YYYY-MM-DD)
+let _holidaySet=null;
+function nthWeekday(y,m,wd,n){ const f=new Date(y,m,1).getDay(); return 1+((wd-f+7)%7)+(n-1)*7; }
+function lastWeekday(y,m,wd){ const l=new Date(y,m+1,0); return l.getDate()-((l.getDay()-wd+7)%7); }
+// Fixed-date holidays on a weekend are observed Friday (Sat) or Monday (Sun)
+function observed(y,m,d){ const w=new Date(y,m,d).getDay(); return new Date(y,m,d+(w===6?-1:w===0?1:0)); }
+function easterSunday(y){ const a=y%19,b=Math.floor(y/100),c=y%100,d=Math.floor(b/4),e=b%4,f=Math.floor((b+8)/25),g=Math.floor((b-f+1)/3),h=(19*a+b-d-g+15)%30,i=Math.floor(c/4),k=c%4,l=(32+2*e+2*i-h-k)%7,m=Math.floor((a+11*h+22*l)/451); return new Date(y,Math.floor((h+l-7*m+114)/31)-1,((h+l-7*m+114)%31)+1); }
+function holidayDate(y,id){
+  switch(id){
+    case 'newyear': return observed(y,0,1);
+    case 'mlk': return new Date(y,0,nthWeekday(y,0,1,3));
+    case 'presidents': return new Date(y,1,nthWeekday(y,1,1,3));
+    case 'goodfriday': { const e=easterSunday(y); return new Date(y,e.getMonth(),e.getDate()-2); }
+    case 'memorial': return new Date(y,4,lastWeekday(y,4,1));
+    case 'juneteenth': return observed(y,5,19);
+    case 'july4': return observed(y,6,4);
+    case 'labor': return new Date(y,8,nthWeekday(y,8,1,1));
+    case 'columbus': return new Date(y,9,nthWeekday(y,9,1,2));
+    case 'veterans': return observed(y,10,11);
+    case 'thanksgiving': return new Date(y,10,nthWeekday(y,10,4,4));
+    case 'blackfriday': return new Date(y,10,nthWeekday(y,10,4,4)+1);
+    case 'xmaseve': return new Date(y,11,24);
+    case 'christmas': return observed(y,11,25);
+    case 'nye': return new Date(y,11,31);
+  }
+  return null;
+}
+function dateKey(y,m,d){ return y+'-'+(m+1)+'-'+d; }
+function getHolidaySet(){
+  if(_holidaySet) return _holidaySet;
+  const s=new Set(), fy=getFYEndYear();
+  for(let y=fy-15;y<=fy+2;y++) HOLIDAYS_ON.forEach(id=>{ const dt=holidayDate(y,id); if(dt) s.add(dateKey(dt.getFullYear(),dt.getMonth(),dt.getDate())); });
+  HOLIDAYS_CUSTOM.forEach(c=>{ const [y,m,d]=c.split('-').map(Number); if(y&&m&&d) s.add(dateKey(y,m-1,d)); });
+  return _holidaySet=s;
+}
+function isHoliday(y,m,d){ return getHolidaySet().has(dateKey(y,m,d)); }
+function isWorkday(y,m,d){ const w=new Date(y,m,d).getDay(); return w>0&&w<6&&!isHoliday(y,m,d); }
+
+function getWorkdays(y,m){ const d=new Date(y,m+1,0).getDate(); let c=0; for(let i=1;i<=d;i++){ if(isWorkday(y,m,i))c++; } return c; }
+function getWorkdaysRemaining(y,m,from){ const d=new Date(y,m+1,0).getDate(); let c=0; for(let i=from;i<=d;i++){ if(isWorkday(y,m,i))c++; } return c; }
+// Weekday holidays from today through FY end
+function getRemainingFYHolidays(){
+  const n=new Date(),ci=getFYMonthIndex(getCurrentFYMonth()); let t=0;
+  iterateFYMonths((_,i,cy,cm)=>{ if(i<ci) return; const dim=new Date(cy,cm+1,0).getDate(); for(let d=(i===ci?n.getDate():1);d<=dim;d++){ const w=new Date(cy,cm,d).getDay(); if(w>0&&w<6&&isHoliday(cy,cm,d)) t++; } });
+  return t;
+}
+// Project the current month's full total from hours so far.
+// Uses the user's entered workdays when given, otherwise calendar workdays elapsed.
+function estimateCurrentMonth(hrs,days){
+  const n=new Date(), y=n.getFullYear(), m=n.getMonth();
+  const tot=getWorkdays(y,m);
+  const worked=days>0?days:tot-getWorkdaysRemaining(y,m,n.getDate());
+  if(!(hrs>0)||worked<=0||worked>=tot) return null;
+  return {est:hrs/worked*tot, worked, tot};
+}
 function iterateFYMonths(cb){
   const fy=getFYEndYear(), MONTHS=getMonths();
   MONTHS.forEach((m,i)=>{ const mo=m.cal, cy=mo>=FY_START_MONTH?fy-1:fy; cb(m,i,cy,mo); });
@@ -766,6 +859,13 @@ window.render = async function render(){
   const curMonthlyAvg=elapsed>0?curDailyAvg*(totalWDForPace/12):0;
   const eoyProjection=elapsed>0?curDailyAvg*totalWDForPace:0;
 
+  // Pace colors are relative to the user's own target, not fixed hour thresholds
+  const dailyTarget=totalWDForPace>0?TARGET/totalWDForPace:8;
+  const haveCol=r=>r>=1?'var(--green)':r>=0.85?'var(--yellow)':'var(--red)';   // actual ÷ target
+  const needCol=r=>r<=1?'var(--green)':r<=1.25?'var(--yellow)':'var(--red)';   // needed ÷ target
+  const yearPct=(elapsed+rd)>0?(elapsed/(elapsed+rd))*100:0;
+  const holidaysLeft=getRemainingFYHolidays();
+
   document.getElementById('metrics').innerHTML=`
     <div class="card">
       <div class="card-label">Billable Hours Logged</div>
@@ -780,19 +880,19 @@ window.render = async function render(){
     </div>
     <div class="card">
       <div class="card-label">FY Progress</div>
-      <div class="card-val blue">${fmt(pct)}%</div>
-      <div class="card-sub">${ci+1} of 12 months</div>
+      <div class="card-val ${pct>=yearPct?'green':'blue'}">${fmt(pct)}%</div>
+      <div class="card-sub">of target · ${fmt(Math.round(yearPct*10)/10)}% of year gone</div>
     </div>
     <div class="card">
       <div class="card-label">Workdays Left</div>
       <div class="card-val purple">${rd}</div>
-      <div class="card-sub">${elapsed} complete</div>
+      <div class="card-sub">${elapsed} complete${holidaysLeft?` · ${holidaysLeft} holiday${holidaysLeft>1?'s':''} ahead`:''}</div>
     </div>`;
 
   // Current pacing section
-  const projColor=eoyProjection>=TARGET?'var(--green)':eoyProjection>=TARGET*0.85?'var(--yellow)':'var(--red)';
-  const cmaColor=curMonthlyAvg>=TARGET/12?'var(--green)':curMonthlyAvg>=TARGET/14?'var(--yellow)':'var(--red)';
-  const cdaColor=curDailyAvg>=8?'var(--green)':curDailyAvg>=6?'var(--yellow)':'var(--red)';
+  const projColor=haveCol(eoyProjection/TARGET);
+  const cmaColor=haveCol(curMonthlyAvg/(TARGET/12));
+  const cdaColor=haveCol(curDailyAvg/dailyTarget);
   document.getElementById('current-pacing').innerHTML=elapsed>0?`
     <div class="tcard"><div class="tcard-label">Current Daily Avg</div>
       <div class="tcard-val" style="color:${cdaColor}">${fmt(curDailyAvg)}h</div>
@@ -809,9 +909,9 @@ window.render = async function render(){
   // Required pace (remaining)
   const wl=rd/5, ml=Math.max(1,12-ci);
   const waN=wl>0?remaining/wl:0, maN=ml>0?remaining/ml:0;
-  const dc=npd<=8?'var(--green)':npd<=10?'var(--yellow)':'var(--red)';
-  const wc=waN<=40?'var(--green)':waN<=50?'var(--yellow)':'var(--red)';
-  const mc=maN<=175?'var(--green)':maN<=220?'var(--yellow)':'var(--red)';
+  const dc=needCol(npd/dailyTarget);
+  const wc=needCol(waN/(dailyTarget*5));
+  const mc=needCol(maN/(TARGET/12));
   document.getElementById('targets').innerHTML=`
     <div class="tcard"><div class="tcard-label">Daily Needed</div>
       <div class="tcard-val" style="color:${dc}">${fmt(npd)}h</div>
@@ -834,9 +934,8 @@ window.render = async function render(){
     const adjNpd=rd>0?adjRemaining/rd:0;
     const adjWaN=wl>0?adjRemaining/wl:0;
     const adjMaN=ml>0?adjRemaining/ml:0;
-    const adc=adjNpd<=8?'var(--green)':adjNpd<=10?'var(--yellow)':'var(--red)';
-    const awc=adjWaN<=40?'var(--green)':adjWaN<=50?'var(--yellow)':'var(--red)';
-    const amc=adjMaN<=175?'var(--green)':adjMaN<=220?'var(--yellow)':'var(--red)';
+    const adc=needCol(adjNpd/dailyTarget);
+    const awc=needCol(adjWaN/(dailyTarget*5));
     wePanel.style.display='';
     wePanel.innerHTML=`
       <div class="tcard" style="border:1px solid var(--border)"><div class="tcard-label">Adj. Daily</div>
@@ -853,27 +952,15 @@ window.render = async function render(){
     wePanel.innerHTML='';
   }
 
-  // Compute daily target based on user's settings for status badges
-  const totalWD=TOTAL_WORKDAYS||getTotalFYWorkdays();
-  const dailyTarget=totalWD>0?TARGET/totalWD:8;
-
   const tbody=document.getElementById('tbody'); tbody.innerHTML='';
-  const nowDate=new Date(), todayDay=nowDate.getDate();
   getMonths().forEach((m,i)=>{
     const d=data[m.key]||{}, isCur=i===ci;
     const hrs=parseFloat(d.hours||0), days=parseInt(d.days||0), avg=days>0?fmt(hrs/days):'—';
-    // Estimate full month: for current month, prorate based on workdays elapsed vs total
+    // Est. month: current month is projected to a full month; other months show actual
     let estMonth='—';
     if(hrs>0){
-      const calMo=m.cal, calYr=calMo>=FY_START_MONTH?getFYEndYear()-1:getFYEndYear();
-      const totalMoWD=getWorkdays(calYr,calMo);
-      if(isCur){
-        // Use user's entered workdays if available, otherwise fall back to calendar elapsed
-        const workedDays=days>0?days:(totalMoWD-getWorkdaysRemaining(calYr,calMo,todayDay));
-        estMonth=workedDays>0?fmt((hrs/workedDays)*totalMoWD)+' <span style="font-size:10px;color:var(--t5)">(est.)</span>':fmt(hrs);
-      } else {
-        estMonth=fmt(hrs);
-      }
+      const e=isCur?estimateCurrentMonth(hrs,days):null;
+      estMonth=e?fmt(Math.round(e.est*10)/10)+' <span style="font-size:10px;color:var(--t5)">(est.)</span>':fmt(hrs);
     }
     let badge='';
     if(hrs===0) badge=`<span class="badge badge-gray">—</span>`;
@@ -939,36 +1026,34 @@ async function renderTrends(){
   if(!years.length){ document.getElementById('hist-trends').innerHTML='<p style="color:var(--t5);font-size:13px">No data yet.</p>'; return; }
   const allData={}; for(const y of years) allData[y]=await loadYearData(y);
 
-  // Identify current FY and current month index for prorating partial months
+  // Current month of current FY is projected to a full month (same math as Est. Month column)
   const curFY=getFYEndYear(), curMI=getFYMonthIndex(getCurrentFYMonth());
-  const now=new Date(), curCalMonth=now.getMonth();
-  const curCalYear=now.getFullYear(), today=now.getDate();
-  const totalWDCurMonth=getWorkdays(curCalYear,curCalMonth);
-  const elapsedWDCurMonth=totalWDCurMonth-getWorkdaysRemaining(curCalYear,curCalMonth,today);
-  // Prorate factor: project current month hours to full month based on workdays elapsed
-  const prorateFactor=elapsedWDCurMonth>0?totalWDCurMonth/elapsedWDCurMonth:1;
+  const curKey=M[curMI].key, curRow=allData[curFY]?.[curKey]||{};
+  const curEst=estimateCurrentMonth(parseFloat(curRow.hours||0),parseInt(curRow.days||0));
 
-  // Build monthly-by-year data; prorate current month of current FY
-  const mby={}, mbyRaw={};
-  years.forEach(y=>{ mbyRaw[y]=M.map(m=>parseFloat(allData[y][m.key]?.hours||0)); mby[y]=M.map((m,i)=>{ const raw=parseFloat(allData[y][m.key]?.hours||0); if(y===curFY&&i===curMI&&raw>0&&elapsedWDCurMonth>0&&elapsedWDCurMonth<totalWDCurMonth) return raw*prorateFactor; return raw; }); });
+  const mby={};
+  years.forEach(y=>{ mby[y]=M.map((m,i)=>{ const raw=parseFloat(allData[y][m.key]?.hours||0); return (y===curFY&&i===curMI&&curEst)?curEst.est:raw; }); });
 
-  const totals=years.map(y=>{ let t=0; M.forEach(m=>{ t+=parseFloat(allData[y][m.key]?.hours||0); }); return {y,t}; });
-  let html=`<div class="section-title">Annual Totals</div><div class="chart-wrap">${svgBar(totals)}</div>`;
+  // Current FY also gets a projected year-end total (same math as "On Pace For")
+  const elapsedWD=getElapsedFYWorkdays(), fyWD=TOTAL_WORKDAYS||getTotalFYWorkdays();
+  const totals=years.map(y=>{ let t=0; M.forEach(m=>{ t+=parseFloat(allData[y][m.key]?.hours||0); }); const proj=(y===curFY&&t>0&&elapsedWD>0)?t/elapsedWD*fyWD:null; return {y,t,proj}; });
+  const hasProj=totals.some(d=>d.proj);
+  let html=`<div class="section-title">Annual Totals</div><div class="chart-wrap">${svgBar(totals)}${hasProj?`<div style="font-size:11px;color:var(--t5);margin-top:6px">This year: the solid bar shows hours logged so far, and the dashed outline shows the projected year-end total at your current pace.</div>`:''}</div>`;
   html+=`<div class="section-title">Monthly Patterns</div><div class="chart-wrap"><div class="legend">`;
   years.forEach((y,i)=>{ html+=`<div class="legend-item"><div class="legend-swatch" style="background:${YEAR_COLORS[i%8]}"></div>FY ${y-1}–${y}</div>`; });
-  html+=`</div>${svgLine(M.map(m=>m.label.slice(0,3)),years,mby,curFY,curMI)}</div>`;
+  html+=`</div>${svgLine(M.map(m=>m.label.slice(0,3)),years,mby,curFY,curEst?curMI:-1)}</div>`;
   html+=`<div class="section-title">Month-by-Month Summary</div><div class="table-wrap"><table><thead><tr><th>Month</th>`;
   years.forEach((y,i)=>{ html+=`<th class="r" style="color:${YEAR_COLORS[i%8]}">FY'${String(y).slice(2)}</th>`; });
   html+=`<th class="r" style="color:var(--t4)">Avg</th></tr></thead><tbody>`;
-  M.forEach((m,mi)=>{ const vals=years.map(y=>parseFloat(allData[y][m.key]?.hours||0)); const f=vals.filter(v=>v>0),avg=f.length?f.reduce((a,b)=>a+b,0)/f.length:0; html+=`<tr><td>${m.label.slice(0,3)}</td>`; vals.forEach((v,vi)=>{ const isCurPartial=years[vi]===curFY&&mi===curMI&&v>0&&elapsedWDCurMonth>0&&elapsedWDCurMonth<totalWDCurMonth; const proj=isCurPartial?v*prorateFactor:v; html+=`<td class="r">${v>0?(isCurPartial?`<span title="${fmt(v)} actual, prorated to ${fmt(proj)}">${fmt(v)}*</span>`:fmt(v)):'—'}</td>`; }); html+=`<td class="r" style="color:var(--t4)">${avg>0?fmt(avg):'—'}</td></tr>`; });
+  M.forEach((m,mi)=>{ const vals=years.map(y=>parseFloat(allData[y][m.key]?.hours||0)); const f=vals.filter(v=>v>0),avg=f.length?f.reduce((a,b)=>a+b,0)/f.length:0; html+=`<tr><td>${m.label.slice(0,3)}</td>`; vals.forEach((v,vi)=>{ const isCurPartial=years[vi]===curFY&&mi===curMI&&!!curEst; html+=`<td class="r">${v>0?(isCurPartial?`<span title="${fmt(v)} actual so far, on pace for ${fmt(Math.round(curEst.est*10)/10)}">${fmt(v)}*</span>`:fmt(v)):'—'}</td>`; }); html+=`<td class="r" style="color:var(--t4)">${avg>0?fmt(avg):'—'}</td></tr>`; });
   html+=`<tr style="font-weight:600"><td>Total</td>`; years.forEach(y=>{ let t=0; M.forEach(m=>{ t+=parseFloat(allData[y][m.key]?.hours||0); }); html+=`<td class="r">${t>0?fmt(t):'—'}</td>`; });
   const ga=years.map(y=>{ let t=0; M.forEach(m=>{ t+=parseFloat(allData[y][m.key]?.hours||0); }); return t; }).filter(v=>v>0);
   html+=`<td class="r" style="color:var(--t4)">${ga.length?fmt(ga.reduce((a,b)=>a+b,0)/ga.length):'—'}</td></tr></tbody></table></div>`;
-  html+=`<p style="color:var(--t5);font-size:11px;margin-top:4px">* Prorated from ${elapsedWDCurMonth} of ${totalWDCurMonth} workdays</p>`;
+  if(curEst) html+=`<p style="color:var(--t5);font-size:11px;margin-top:4px">* Month in progress (${curEst.worked} of ${curEst.tot} workdays). The chart shows it projected to a full month (${fmt(Math.round(curEst.est*10)/10)}h) as a dashed point.</p>`;
   document.getElementById('hist-trends').innerHTML=html;
 }
 
-function svgBar(totals){ if(!totals.length) return ''; const W=600,H=190,pL=48,pR=40,pT=22,pB=36,cW=W-pL-pR,cH=H-pT-pB; const mx=Math.max(...totals.map(d=>d.t),TARGET)*1.15||1; const bW=Math.min(52,cW/totals.length-8); let s=`<svg viewBox="0 0 ${W} ${H}" style="width:100%;height:auto;display:block">`; [0,.25,.5,.75,1].forEach(f=>{ const y=pT+cH-f*cH; s+=`<line x1="${pL}" y1="${y}" x2="${W-pR}" y2="${y}" style="stroke:var(--border-sub)" stroke-width="1"/><text x="${pL-4}" y="${y+4}" text-anchor="end" style="fill:var(--t5)" font-size="10">${Math.round(f*mx)}</text>`; }); const tY=pT+cH-(TARGET/mx)*cH; s+=`<line x1="${pL}" y1="${tY}" x2="${W-pR}" y2="${tY}" style="stroke:var(--red)" stroke-width="1.5" stroke-dasharray="5,3"/><text x="${W-pR+4}" y="${tY+4}" style="fill:var(--red)" font-size="9">Goal</text>`; totals.forEach((d,i)=>{ const sw=cW/totals.length,x=pL+i*sw+(sw-bW)/2,bH=(d.t/mx)*cH,y=pT+cH-bH,col=d.t>=TARGET?'var(--green)':d.t>=TARGET*0.8?'var(--yellow)':'var(--blue)'; s+=`<rect x="${x}" y="${y}" width="${bW}" height="${bH}" rx="3" style="fill:${col}"/>`; if(d.t>0) s+=`<text x="${x+bW/2}" y="${Math.max(y-4,pT+10)}" text-anchor="middle" style="fill:var(--t2)" font-size="10">${Math.round(d.t)}</text>`; s+=`<text x="${x+bW/2}" y="${pT+cH+14}" text-anchor="middle" style="fill:var(--t5)" font-size="10">FY'${String(d.y).slice(2)}</text>`; }); return s+`</svg>`; }
+function svgBar(totals){ if(!totals.length) return ''; const W=600,H=190,pL=48,pR=40,pT=22,pB=36,cW=W-pL-pR,cH=H-pT-pB; const mx=Math.max(...totals.map(d=>Math.max(d.t,d.proj||0)),TARGET)*1.15||1; const bW=Math.min(52,cW/totals.length-8); let s=`<svg viewBox="0 0 ${W} ${H}" style="width:100%;height:auto;display:block">`; [0,.25,.5,.75,1].forEach(f=>{ const y=pT+cH-f*cH; s+=`<line x1="${pL}" y1="${y}" x2="${W-pR}" y2="${y}" style="stroke:var(--border-sub)" stroke-width="1"/><text x="${pL-4}" y="${y+4}" text-anchor="end" style="fill:var(--t5)" font-size="10">${Math.round(f*mx)}</text>`; }); const tY=pT+cH-(TARGET/mx)*cH; s+=`<line x1="${pL}" y1="${tY}" x2="${W-pR}" y2="${tY}" style="stroke:var(--red)" stroke-width="1.5" stroke-dasharray="5,3"/><text x="${W-pR+4}" y="${tY+4}" style="fill:var(--red)" font-size="9">Goal</text>`; totals.forEach((d,i)=>{ const sw=cW/totals.length,x=pL+i*sw+(sw-bW)/2,bH=(d.t/mx)*cH,y=pT+cH-bH,col=d.t>=TARGET?'var(--green)':d.t>=TARGET*0.8?'var(--yellow)':'var(--blue)'; if(d.proj){ const pH=(d.proj/mx)*cH, py=pT+cH-pH, pc=d.proj>=TARGET?'var(--green)':d.proj>=TARGET*0.8?'var(--yellow)':'var(--blue)'; s+=`<rect x="${x}" y="${py}" width="${bW}" height="${pH}" rx="3" style="fill:none;stroke:${pc}" stroke-width="1.5" stroke-dasharray="4,3"/><rect x="${x}" y="${y}" width="${bW}" height="${bH}" rx="3" style="fill:${pc}"/><text x="${x+bW/2}" y="${Math.max(py-4,pT+10)}" text-anchor="middle" style="fill:var(--t3)" font-size="10">on pace: ${Math.round(d.proj)}</text>`; if(bH>14) s+=`<text x="${x+bW/2}" y="${y+12}" text-anchor="middle" style="fill:#fff" font-size="9">${Math.round(d.t)}</text>`; } else { s+=`<rect x="${x}" y="${y}" width="${bW}" height="${bH}" rx="3" style="fill:${col}"/>`; if(d.t>0) s+=`<text x="${x+bW/2}" y="${Math.max(y-4,pT+10)}" text-anchor="middle" style="fill:var(--t2)" font-size="10">${Math.round(d.t)}</text>`; } s+=`<text x="${x+bW/2}" y="${pT+cH+14}" text-anchor="middle" style="fill:var(--t5)" font-size="10">FY'${String(d.y).slice(2)}</text>`; }); return s+`</svg>`; }
 function svgLine(labels,years,bY,curFY,curMI){ const W=620,H=200,pL=48,pR=16,pT=18,pB=28,cW=W-pL-pR,cH=H-pT-pB; const mx=Math.max(...years.flatMap(y=>bY[y]),10)*1.1; let s=`<svg viewBox="0 0 ${W} ${H}" style="width:100%;height:auto;display:block">`; [0,.25,.5,.75,1].forEach(f=>{ const y=pT+cH-f*cH; s+=`<line x1="${pL}" y1="${y}" x2="${W-pR}" y2="${y}" style="stroke:var(--border-sub)" stroke-width="1"/><text x="${pL-4}" y="${y+4}" text-anchor="end" style="fill:var(--t5)" font-size="10">${Math.round(f*mx)}</text>`; }); labels.forEach((l,i)=>{ const x=pL+(i/(labels.length-1))*cW; s+=`<text x="${x}" y="${pT+cH+15}" text-anchor="middle" style="fill:var(--t5)" font-size="10">${l}</text>`; }); years.forEach((y,yi)=>{ const col=YEAR_COLORS[yi%8],vals=bY[y]; let li=-1; vals.forEach((v,i)=>{ if(v>0)li=i; }); if(li<0) return; const isProrated=(i)=>y===curFY&&i===curMI&&i===li; // last point of current FY = prorated
   // Draw solid path up to second-to-last point, then dashed to prorated point
   let path='',st=false,prevX,prevY; vals.forEach((v,i)=>{ if(i>li) return; const x=pL+(i/(labels.length-1))*cW,yy=pT+cH-(v/mx)*cH; if(!st){path+=`M${x} ${yy}`;st=true;}else if(!isProrated(i)) path+=`L${x} ${yy}`; prevX=x;prevY=yy; }); s+=`<path d="${path}" fill="none" stroke="${col}" stroke-width="2" stroke-linejoin="round" stroke-linecap="round"/>`;
@@ -983,9 +1068,10 @@ window.openSettings = function(){ document.getElementById('settings-pane').style
 window.closeSettings = function(){ document.getElementById('settings-pane').style.display='none'; };
 window.saveFYStart = async function(){
   const val=parseInt(document.getElementById('fy-start-select').value);
-  FY_START_MONTH=val;
+  FY_START_MONTH=val; _holidaySet=null;
   await window.storage.set('billable_fy_start',String(val));
   document.getElementById('fy-label').textContent=getFYStartLabel();
+  renderHolidaySettings();
   showToast(); render();
 };
 
@@ -1130,6 +1216,54 @@ function renderNBBreakdown(billableTotal){
   document.getElementById('nb-entries').innerHTML=html;
 }
 
+// ── Holiday settings ──────────────────────────────────────────────────────
+async function loadHolidays(){
+  try{
+    const r=await window.storage.get('billable_holidays');
+    if(r){ const c=JSON.parse(r.value); if(Array.isArray(c.on)) HOLIDAYS_ON=c.on; if(Array.isArray(c.custom)) HOLIDAYS_CUSTOM=c.custom; }
+  }catch(e){}
+  _holidaySet=null;
+}
+async function saveHolidays(){
+  _holidaySet=null;
+  await window.storage.set('billable_holidays',JSON.stringify({on:HOLIDAYS_ON,custom:HOLIDAYS_CUSTOM}));
+  renderHolidaySettings(); showToast(); render();
+}
+// The date a holiday falls on within the current fiscal year
+function holidayInFY(id){
+  const fy=getFYEndYear(), start=new Date(fy-1,FY_START_MONTH,1), end=new Date(fy,FY_START_MONTH,1);
+  for(const y of [fy-1,fy]){ const d=holidayDate(y,id); if(d&&d>=start&&d<end) return d; }
+  return null;
+}
+const fmtShortDate=d=>d.toLocaleDateString(undefined,{weekday:'short',month:'short',day:'numeric'});
+function renderHolidaySettings(){
+  const list=document.getElementById('holiday-list'); if(!list) return;
+  list.innerHTML=HOLIDAY_DEFS.map(h=>{ const d=holidayInFY(h.id); return `
+    <label class="holiday-item">
+      <input type="checkbox" ${HOLIDAYS_ON.includes(h.id)?'checked':''} onchange="toggleHoliday('${h.id}',this.checked)"/>
+      <span>${h.label}</span><span class="hd">${d?fmtShortDate(d):''}</span>
+    </label>`; }).join('');
+  const cl=document.getElementById('holiday-custom-list');
+  cl.innerHTML=HOLIDAYS_CUSTOM.length
+    ? HOLIDAYS_CUSTOM.slice().sort().map(c=>{ const [y,m,d]=c.split('-').map(Number); return `
+      <div class="holiday-custom"><span>${fmtShortDate(new Date(y,m-1,d))}, ${y}</span>
+        <button class="btn-ghost" style="padding:2px 8px;font-size:12px" onclick="removeCustomHoliday('${c}')">✕</button></div>`; }).join('')
+    : `<div style="font-size:12px;color:var(--t5)">None added. Use this for firm-specific closures (e.g. a firm retreat day).</div>`;
+}
+window.toggleHoliday=async function(id,on){
+  HOLIDAYS_ON=on?[...new Set([...HOLIDAYS_ON,id])]:HOLIDAYS_ON.filter(x=>x!==id);
+  await saveHolidays();
+};
+window.addCustomHoliday=async function(){
+  const el=document.getElementById('holiday-custom-input');
+  if(!/^\d{4}-\d{2}-\d{2}$/.test(el.value)) return;
+  if(!HOLIDAYS_CUSTOM.includes(el.value)) HOLIDAYS_CUSTOM.push(el.value);
+  el.value=''; await saveHolidays();
+};
+window.removeCustomHoliday=async function(c){
+  HOLIDAYS_CUSTOM=HOLIDAYS_CUSTOM.filter(x=>x!==c); await saveHolidays();
+};
+
 function initNBSettingsUI(){
   document.getElementById('nb-switch').classList.toggle('on',NB_ENABLED);
   document.getElementById('nb-settings').style.display=NB_ENABLED?'':'none';
@@ -1148,6 +1282,7 @@ async function init(){
   TARGET=await loadTarget();
   document.getElementById('target-input').value=TARGET;
   try{ const r=await window.storage.get('billable_workdays'); const wv=r?parseInt(r.value)||0:0; if(wv>0){ TOTAL_WORKDAYS=wv; document.getElementById('workdays-input').value=wv; } }catch(e){}
+  await loadHolidays(); renderHolidaySettings();
   // Load non-billable config and hours
   await loadNBConfig(); await loadNBHours(); initNBSettingsUI();
   render();
